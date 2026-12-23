@@ -48,19 +48,19 @@ export function ProjectsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="projects-dialog-title"
-        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-neutral-200 bg-white"
+        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-line bg-elevated"
       >
-        <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-4">
+        <div className="flex items-center justify-between border-b border-line px-5 py-4">
           <div>
-            <h2 id="projects-dialog-title" className="text-base font-semibold text-neutral-900">
+            <h2 id="projects-dialog-title" className="text-base font-semibold text-ink">
               Saved Projects
             </h2>
-            <p className="mt-0.5 text-xs text-neutral-500">
+            <p className="mt-0.5 text-xs text-ink-subtle">
               Group coursework, research topics, and work threads together.
             </p>
           </div>
@@ -68,15 +68,15 @@ export function ProjectsModal({
             type="button"
             onClick={onClose}
             aria-label="Close projects"
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900"
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-subtle hover:bg-hover hover:text-ink"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         <div className="space-y-5 p-5">
-          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3 rounded-lg border border-neutral-200 bg-neutral-50 p-4">
-            <div className="flex items-center gap-2 text-xs font-medium text-neutral-900">
+          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3 rounded-lg border border-line bg-subtle p-4">
+            <div className="flex items-center gap-2 text-xs font-medium text-ink">
               <FolderPlus className="h-4 w-4" />
               <span>Create new project</span>
             </div>
@@ -87,7 +87,7 @@ export function ProjectsModal({
               placeholder="Project name (e.g., Operating Systems Capstone)"
               maxLength={80}
               required
-              className="w-full min-h-[42px] rounded-lg border border-neutral-300 bg-white px-3 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none"
+              className="w-full min-h-[42px] rounded-lg border border-line-strong bg-canvas px-3 text-sm text-ink placeholder:text-ink-subtle focus:border-ink focus:outline-none"
             />
             <input
               type="text"
@@ -95,14 +95,14 @@ export function ProjectsModal({
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Short note or goal (optional)"
               maxLength={400}
-              className="w-full min-h-[40px] rounded-lg border border-neutral-300 bg-white px-3 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none"
+              className="w-full min-h-[40px] rounded-lg border border-line-strong bg-canvas px-3 text-sm text-ink placeholder:text-ink-subtle focus:border-ink focus:outline-none"
             />
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <select
                 value={mode}
                 onChange={(e) => setMode(e.target.value as AssistantModeId)}
                 aria-label="Default assistant mode"
-                className="min-h-[40px] rounded-lg border border-neutral-300 bg-white px-3 text-xs text-neutral-900 focus:border-neutral-900 focus:outline-none"
+                className="min-h-[40px] rounded-lg border border-line-strong bg-canvas px-3 text-xs text-ink focus:border-ink focus:outline-none"
               >
                 {modes.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -113,22 +113,22 @@ export function ProjectsModal({
               <button
                 type="submit"
                 disabled={submitting || !name.trim()}
-                className="min-h-[40px] rounded-lg bg-neutral-900 px-4 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                className="min-h-[40px] rounded-lg bg-accent px-4 text-sm font-medium text-accent-ink hover:bg-accent-hover disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
               >
                 {submitting ? 'Saving…' : 'Save project'}
               </button>
             </div>
-            {error && <p className="text-xs text-neutral-700">{error}</p>}
+            {error && <p className="text-xs text-ink-muted">{error}</p>}
           </form>
 
           <div>
-            <div className="mb-2 flex items-center justify-between text-xs text-neutral-500">
+            <div className="mb-2 flex items-center justify-between text-xs text-ink-subtle">
               <span>Your projects ({projects.length})</span>
               {activeProjectId !== null && (
                 <button
                   type="button"
                   onClick={() => onSelectProject(null)}
-                  className="underline hover:text-neutral-900"
+                  className="underline hover:text-ink"
                 >
                   Show all chats
                 </button>
@@ -136,11 +136,11 @@ export function ProjectsModal({
             </div>
 
             {projects.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-neutral-200 py-8 text-center text-sm text-neutral-500">
+              <p className="rounded-lg border border-dashed border-line py-8 text-center text-sm text-ink-subtle">
                 No saved projects yet.
               </p>
             ) : (
-              <ul className="divide-y divide-neutral-200 rounded-lg border border-neutral-200">
+              <ul className="divide-y divide-line rounded-lg border border-line">
                 {projects.map((p) => {
                   const isActive = activeProjectId === p.id;
                   return (
@@ -153,12 +153,12 @@ export function ProjectsModal({
                         }}
                         className="min-w-0 flex-1 text-left"
                       >
-                        <div className="truncate text-sm font-medium text-neutral-900">
+                        <div className="truncate text-sm font-medium text-ink">
                           {p.name}
                           {isActive ? ' · Active filter' : ''}
                         </div>
                         {p.description && (
-                          <div className="mt-0.5 truncate text-xs text-neutral-500">
+                          <div className="mt-0.5 truncate text-xs text-ink-subtle">
                             {p.description}
                           </div>
                         )}
@@ -167,7 +167,7 @@ export function ProjectsModal({
                         type="button"
                         onClick={() => void onDeleteProject(p.id)}
                         aria-label={`Delete ${p.name}`}
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-neutral-400 hover:bg-neutral-100 hover:text-neutral-900 transition-colors"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-subtle hover:bg-hover hover:text-ink transition-colors"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>

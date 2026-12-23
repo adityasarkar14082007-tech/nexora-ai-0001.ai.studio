@@ -11,7 +11,7 @@ NEXORA AI is a minimal, mobile-first Progressive Web App built for college stude
 - **4-Model Synthesis Pipeline**: Queries Google Gemini, GroqCloud, and two free OpenRouter models simultaneously via `Promise.allSettled`.
 - **Answer Manager**: Uses Gemini (or Groq fallback) to remove repetition, highlight disagreements, note uncertainty, flag unsupported claims, and preserve verifiable source URLs without treating majority agreement as proof.
 - **View AI Contributions**: Expandable panel under each answer to inspect every individual model's raw response, status, and response time.
-- **Student & Professional Assistants**: Dedicated modes for General Synthesis, Assignment Assistant, Project Assistant, Research Assistant, Coding Assistant, PDF & Document Lab, and Image Studio.
+- **Student & Professional Assistants**: Dedicated modes for General Synthesis, Assignment Assistant, Project Assistant, Research Assistant, Coding Assistant, and PDF & Document Lab.
 - **Uploads & Exports**: Upload PDF, TXT, MD, CSV, JSON, PNG, JPG, or WEBP (up to 8 MB). Export any answer to Markdown, PDF, or DOCX, or copy to clipboard.
 - **Private Accounts & Persistence**: Google Sign-In via Firebase Auth and per-user PostgreSQL storage with Drizzle ORM for chat history, saved projects, and model preferences.
 - **Free-Tier Safeguards**: Strict server-side rate limiting (`RATE_LIMIT_PER_MIN` / `RATE_LIMIT_PER_HOUR`), OpenRouter free-model allowlisting, and zero automatic paid billing activation.
@@ -32,7 +32,6 @@ Copy `.env.example` to `.env` locally (or configure secrets in your hosting plat
 | `OPENROUTER_API_KEY` | Optional (Recommended) | Free key from `https://openrouter.ai/keys` |
 | `OPENROUTER_MODEL_1` | Optional | First free OpenRouter model ID (auto-selected if omitted) |
 | `OPENROUTER_MODEL_2` | Optional | Second distinct free OpenRouter model ID (auto-selected if omitted) |
-| `HF_TOKEN` | Optional | Free Hugging Face token to enable Image Studio (`FLUX.1-schnell` default) |
 | `RATE_LIMIT_PER_MIN` | Optional | Per-user burst cap (default `4`) |
 | `RATE_LIMIT_PER_HOUR` | Optional | Per-user hourly cap (default `20`) |
 | `SQL_HOST`, `SQL_USER`, `SQL_PASSWORD`, `SQL_DB_NAME` | Yes | PostgreSQL connection parameters |

@@ -6,6 +6,7 @@ import {
   Download,
   FileText,
   Menu,
+  Palette,
   RotateCcw,
   SlidersHorizontal,
 } from 'lucide-react';
@@ -17,8 +18,10 @@ import type {
   ModelsCatalog,
   PendingAttachment,
   Project,
+  StudyStats,
   UserPreferences,
 } from './types.ts';
+import { useTheme } from './hooks/useTheme.ts';
 import { Sidebar } from './components/Sidebar.tsx';
 import { Composer } from './components/Composer.tsx';
 import { MarkdownContent } from './components/MarkdownContent.tsx';
@@ -31,6 +34,7 @@ import {
   exportAnswerToDocx,
   exportAnswerToPdf,
 } from './utils/exportDocs.ts';
+import { resolveDisplayName } from './utils/userName.ts';
 
 const DEFAULT_PREFS: UserPreferences = {
   geminiModel: null,
@@ -39,6 +43,25 @@ const DEFAULT_PREFS: UserPreferences = {
   openrouterModelB: null,
   managerPreference: 'auto',
 };
+
+const QUICK_STUDY_TOOLS: Array<{ label: string; prompt: string }> = [
+  {
+    label: 'ELI5',
+    prompt: 'Explain this in very simple everyday words like I am a beginner: ',
+  },
+  {
+    label: 'Quiz Me',
+    prompt: 'Create 5 short exam-style practice questions with answers about: ',
+  },
+  {
+    label: 'Flashcards',
+    prompt: 'Make short question-and-answer study flashcards for: ',
+  },
+  {
+    label: 'Short Notes',
+    prompt: 'Write clean one-page revision notes I can copy into my notebook for: ',
+  },
+];
 
 function AnswerActions({
   title,
@@ -63,81 +86,49 @@ function AnswerActions({
     }
   };
 
-  const handleDownloadImage = () => {
-    if (!message.generatedImage) return;
-    const a = document.createElement('a');
-    a.href = message.generatedImage;
-    const slug =
-      title
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-        .slice(0, 40) || 'nexora-image';
-    const ext = message.generatedImage.startsWith('data:image/jpeg') ? 'jpg' : message.generatedImage.startsWith('data:image/webp') ? 'webp' : 'png';
-    a.download = `${slug}.${ext}`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  };
-
   return (
     <div className="mt-3 flex flex-wrap items-center gap-1">
-      {message.generatedImage && (
-        <button
-          type="button"
-          onClick={handleDownloadImage}
-          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md bg-neutral-900 px-2.5 text-xs font-medium text-white hover:bg-neutral-800 transition-colors"
-        >
-          <Download className="h-3.5 w-3.5" />
-          <span>Download image</span>
-        </button>
-      )}
-
       <button
         type="button"
         onClick={() => void handleCopy()}
-        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2 text-xs text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 transition-colors"
+        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2 text-xs text-ink-muted hover:bg-hover hover:text-ink transition-colors"
       >
         {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
         <span>{copied ? 'Copied' : 'Copy'}</span>
       </button>
 
-      {!message.generatedImage && (
-        <>
-          <button
-            type="button"
-            onClick={() => downloadMarkdown(title, message.content, message)}
-            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2 text-xs text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 transition-colors"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>Markdown</span>
-          </button>
+      <button
+        type="button"
+        onClick={() => downloadMarkdown(title, message.content, message)}
+        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2 text-xs text-ink-muted hover:bg-hover hover:text-ink transition-colors"
+      >
+        <Download className="h-3.5 w-3.5" />
+        <span>Markdown</span>
+      </button>
 
-          <button
-            type="button"
-            onClick={() => exportAnswerToPdf(title, message.content, message)}
-            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2 text-xs text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 transition-colors"
-          >
-            <FileText className="h-3.5 w-3.5" />
-            <span>PDF</span>
-          </button>
+      <button
+        type="button"
+        onClick={() => exportAnswerToPdf(title, message.content, message)}
+        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2 text-xs text-ink-muted hover:bg-hover hover:text-ink transition-colors"
+      >
+        <FileText className="h-3.5 w-3.5" />
+        <span>PDF</span>
+      </button>
 
-          <button
-            type="button"
-            onClick={() => void exportAnswerToDocx(title, message.content, message)}
-            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2 text-xs text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 transition-colors"
-          >
-            <FileText className="h-3.5 w-3.5" />
-            <span>DOCX</span>
-          </button>
-        </>
-      )}
+      <button
+        type="button"
+        onClick={() => void exportAnswerToDocx(title, message.content, message)}
+        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2 text-xs text-ink-muted hover:bg-hover hover:text-ink transition-colors"
+      >
+        <FileText className="h-3.5 w-3.5" />
+        <span>DOCX</span>
+      </button>
 
       {showRetry && onRetry && (
         <button
           type="button"
           onClick={onRetry}
-          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2 text-xs text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 transition-colors"
+          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2 text-xs text-ink-muted hover:bg-hover hover:text-ink transition-colors"
         >
           <RotateCcw className="h-3.5 w-3.5" />
           <span>Retry</span>
@@ -161,6 +152,14 @@ export default function App() {
   const [activeProjectId, setActiveProjectId] = useState<number | null>(null);
   const [activeMode, setActiveMode] = useState<AssistantModeId>('general');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const { theme, setTheme, cycleTheme, presets: themePresets } = useTheme();
+  const [savedDisplayName, setSavedDisplayName] = useState<string | null>(null);
+  const [studyStats, setStudyStats] = useState<StudyStats>({
+    streakDays: 0,
+    questionsThisWeek: 0,
+    totalQuestions: 0,
+  });
+  const [prefillRequest, setPrefillRequest] = useState<{ text: string; seq: number } | null>(null);
 
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [sending, setSending] = useState(false);
@@ -200,31 +199,35 @@ export default function App() {
 
   const loadWorkspace = useCallback(async () => {
     try {
-      const [meRes, convRes, projRes] = await Promise.all([
-        authFetch('/api/me'),
-        authFetch('/api/conversations'),
-        authFetch('/api/projects'),
-      ]);
+      const res = await authFetch('/api/workspace');
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || 'Unable to load workspace.');
+      }
+      const data = (await res.json()) as {
+        user?: { displayName?: string | null };
+        preferences?: UserPreferences;
+        conversations?: Conversation[];
+        projects?: Project[];
+        stats?: StudyStats;
+      };
 
-      if (meRes.ok) {
-        const me = (await meRes.json()) as { preferences?: UserPreferences };
-        if (me.preferences) {
-          setPreferences({
-            geminiModel: me.preferences.geminiModel ?? null,
-            groqModel: me.preferences.groqModel ?? null,
-            openrouterModelA: me.preferences.openrouterModelA ?? null,
-            openrouterModelB: me.preferences.openrouterModelB ?? null,
-            managerPreference: me.preferences.managerPreference ?? 'auto',
-          });
-        }
+      if (data.user) {
+        setSavedDisplayName(data.user.displayName ?? null);
       }
-      if (convRes.ok) {
-        const c = (await convRes.json()) as { conversations: Conversation[] };
-        setConversations(c.conversations ?? []);
+      if (data.preferences) {
+        setPreferences({
+          geminiModel: data.preferences.geminiModel ?? null,
+          groqModel: data.preferences.groqModel ?? null,
+          openrouterModelA: data.preferences.openrouterModelA ?? null,
+          openrouterModelB: data.preferences.openrouterModelB ?? null,
+          managerPreference: data.preferences.managerPreference ?? 'auto',
+        });
       }
-      if (projRes.ok) {
-        const p = (await projRes.json()) as { projects: Project[] };
-        setProjects(p.projects ?? []);
+      setConversations(data.conversations ?? []);
+      setProjects(data.projects ?? []);
+      if (data.stats) {
+        setStudyStats(data.stats);
       }
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Unable to load workspace.');
@@ -240,6 +243,8 @@ export default function App() {
       setMessages([]);
       setActiveConversationId(null);
       setPreferences(DEFAULT_PREFS);
+      setSavedDisplayName(null);
+      setStudyStats({ streakDays: 0, questionsThisWeek: 0, totalQuestions: 0 });
     }
   }, [user, loadWorkspace]);
 
@@ -263,6 +268,21 @@ export default function App() {
     await logOut();
     setErrorBanner(null);
     setQuotaNote(null);
+  };
+
+  const handleUpdateName = async (nextName: string) => {
+    const res = await authFetch('/api/me/profile', {
+      method: 'PUT',
+      body: JSON.stringify({ displayName: nextName }),
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
+      setErrorBanner(err.error || 'Could not update your name.');
+      throw new Error(err.error || 'Could not update your name.');
+    }
+    const data = (await res.json()) as { user?: { displayName?: string | null } };
+    setSavedDisplayName(data.user?.displayName ?? nextName);
+    setErrorBanner(null);
   };
 
   const handleSelectConversation = async (id: number) => {
@@ -370,26 +390,20 @@ export default function App() {
     setMessages((prev) => [...prev, optimisticUser]);
 
     try {
-      const endpoint = activeMode === 'image' ? '/api/image/generate' : '/api/chat';
-      const bodyPayload =
-        activeMode === 'image'
-          ? { prompt, conversationId: activeConversationId }
-          : {
-              conversationId: activeConversationId,
-              projectId: activeProjectId,
-              mode: activeMode,
-              prompt,
-              attachment,
-              geminiModel: preferences.geminiModel,
-              groqModel: preferences.groqModel,
-              openrouterModelA: preferences.openrouterModelA,
-              openrouterModelB: preferences.openrouterModelB,
-              managerPreference: preferences.managerPreference,
-            };
-
-      const res = await authFetch(endpoint, {
+      const res = await authFetch('/api/chat', {
         method: 'POST',
-        body: JSON.stringify(bodyPayload),
+        body: JSON.stringify({
+          conversationId: activeConversationId,
+          projectId: activeProjectId,
+          mode: activeMode,
+          prompt,
+          attachment,
+          geminiModel: preferences.geminiModel,
+          groqModel: preferences.groqModel,
+          openrouterModelA: preferences.openrouterModelA,
+          openrouterModelB: preferences.openrouterModelB,
+          managerPreference: preferences.managerPreference,
+        }),
       });
 
       const data = (await res.json().catch(() => ({}))) as {
@@ -422,6 +436,11 @@ export default function App() {
           data.userMessage!,
           data.assistantMessage!,
         ]);
+        setStudyStats((prev) => ({
+          streakDays: Math.max(prev.streakDays, 1),
+          questionsThisWeek: prev.questionsThisWeek + 1,
+          totalQuestions: prev.totalQuestions + 1,
+        }));
       }
 
       if (data.quota) {
@@ -469,29 +488,41 @@ export default function App() {
       ].filter(Boolean).length
     : 0;
 
+  const activeThemeLabel =
+    themePresets.find((t) => t.id === theme)?.label ?? 'Paper';
+
   if (!authReady) {
     return (
-      <div className="flex h-full items-center justify-center bg-white">
-        <span className="text-sm text-neutral-500">Loading NEXORA AI…</span>
+      <div className="flex h-full items-center justify-center bg-canvas">
+        <span className="text-sm text-ink-subtle">Loading NEXORA AI…</span>
       </div>
     );
   }
 
-  // Signed-out entry screen — crisp minimal monochrome aesthetic
+  // Signed-out entry screen — respects active theme
   if (!user) {
     return (
-      <div className="flex min-h-full flex-col bg-white text-neutral-900">
-        <header className="flex h-14 items-center justify-between border-b border-neutral-200 px-5 sm:px-8">
-          <span className="text-base font-semibold tracking-tight text-neutral-950 whitespace-nowrap shrink-0">
+      <div className="flex min-h-full flex-col bg-canvas text-ink">
+        <header className="flex h-14 items-center justify-between border-b border-line px-5 sm:px-8">
+          <span className="text-base font-semibold tracking-tight text-ink whitespace-nowrap shrink-0">
             NEXORA AI
           </span>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={cycleTheme}
+              aria-label={`Theme: ${activeThemeLabel}. Tap to change theme.`}
+              className="flex h-9 items-center gap-1.5 rounded-lg border border-line bg-elevated px-2.5 text-xs font-medium text-ink hover:bg-hover transition-colors whitespace-nowrap shrink-0"
+            >
+              <Palette className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{activeThemeLabel}</span>
+            </button>
             <PWAInstallButton compact />
             <button
               type="button"
               onClick={() => void handleSignIn()}
               disabled={signingIn}
-              className="min-h-[38px] rounded-lg bg-neutral-900 px-4 text-xs font-medium text-white hover:bg-neutral-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+              className="min-h-[38px] rounded-lg bg-accent px-4 text-xs font-medium text-accent-ink hover:bg-accent-hover disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
             >
               {signingIn ? 'Signing in…' : 'Sign in'}
             </button>
@@ -505,12 +536,12 @@ export default function App() {
             className="mb-8 h-14 w-14 rounded-xl"
           />
           <h1
-            className="text-3xl font-semibold tracking-tight text-neutral-950 sm:text-4xl"
+            className="text-3xl font-semibold tracking-tight text-ink sm:text-4xl"
             style={{ textWrap: 'balance' }}
           >
             One question. Four AI models. One better answer.
           </h1>
-          <p className="mt-4 max-w-lg text-[15px] leading-relaxed text-neutral-600">
+          <p className="mt-4 max-w-lg text-[15px] leading-relaxed text-ink-muted">
             NEXORA AI sends your prompt simultaneously to Google Gemini, GroqCloud, and two free
             OpenRouter models, compares disagreements, highlights uncertainty, and synthesizes one
             clear response for studying and work.
@@ -521,36 +552,36 @@ export default function App() {
               type="button"
               onClick={() => void handleSignIn()}
               disabled={signingIn}
-              className="min-h-[48px] w-full rounded-lg bg-neutral-900 px-6 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50 transition-colors"
+              className="min-h-[48px] w-full rounded-lg bg-accent px-6 text-sm font-medium text-accent-ink hover:bg-accent-hover disabled:opacity-50 transition-colors"
             >
               {signingIn ? 'Opening Google Sign-In…' : 'Continue with Google'}
             </button>
-            {authError && <p className="text-xs text-neutral-700">{authError}</p>}
+            {authError && <p className="text-xs text-ink-muted">{authError}</p>}
           </div>
 
-          <div className="mt-12 grid w-full grid-cols-1 gap-6 border-t border-neutral-200 pt-8 text-left sm:grid-cols-3">
+          <div className="mt-12 grid w-full grid-cols-1 gap-6 border-t border-line pt-8 text-left sm:grid-cols-3">
             <div>
-              <div className="text-sm font-semibold text-neutral-900">Multi-model synthesis</div>
-              <p className="mt-1 text-xs leading-relaxed text-neutral-600">
+              <div className="text-sm font-semibold text-ink">Multi-model synthesis</div>
+              <p className="mt-1 text-xs leading-relaxed text-ink-muted">
                 Inspect disagreements, unsupported claims, and each model&apos;s raw contribution.
               </p>
             </div>
             <div>
-              <div className="text-sm font-semibold text-neutral-900">Built for coursework</div>
-              <p className="mt-1 text-xs leading-relaxed text-neutral-600">
-                PDF uploads, research mode, coding help, saved projects, and PDF or DOCX export.
+              <div className="text-sm font-semibold text-ink">Built for coursework</div>
+              <p className="mt-1 text-xs leading-relaxed text-ink-muted">
+                PDF uploads, study shortcuts, saved projects, and clean PDF or DOCX export.
               </p>
             </div>
             <div>
-              <div className="text-sm font-semibold text-neutral-900">Free-tier safeguarded</div>
-              <p className="mt-1 text-xs leading-relaxed text-neutral-600">
-                Private per-user history with rate limits and no automatic paid API activation.
+              <div className="text-sm font-semibold text-ink">Free-tier safeguarded</div>
+              <p className="mt-1 text-xs leading-relaxed text-ink-muted">
+                Private per-user history with rate limits and four calm reading themes.
               </p>
             </div>
           </div>
         </main>
 
-        <footer className="border-t border-neutral-200 px-6 py-4 text-center text-xs text-neutral-500">
+        <footer className="border-t border-line px-6 py-4 text-center text-xs text-ink-subtle">
           NEXORA AI · Installable on Android, iOS, and desktop
         </footer>
         <OfflineIndicator />
@@ -558,8 +589,10 @@ export default function App() {
     );
   }
 
+  const displayName = resolveDisplayName(savedDisplayName, user.displayName, user.email);
+
   return (
-    <div className="flex h-full w-full overflow-hidden bg-white text-neutral-900">
+    <div className="flex h-full w-full overflow-hidden bg-canvas text-ink">
       <Sidebar
         openMobile={sidebarOpenMobile}
         onCloseMobile={() => setSidebarOpenMobile(false)}
@@ -579,40 +612,53 @@ export default function App() {
         onOpenProjects={() => setProjectsOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         userEmail={user.email ?? 'Signed-in user'}
-        userName={user.displayName}
+        userName={displayName || null}
+        onUpdateName={handleUpdateName}
+        theme={theme}
+        themePresets={themePresets}
+        onSelectTheme={setTheme}
         onSignOut={() => void handleSignOut()}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col bg-white">
+      <div className="flex min-w-0 flex-1 flex-col bg-canvas">
         {/* Compact sticky top header (52px — well within 15% mobile cap) */}
-        <header className="flex h-[52px] shrink-0 items-center justify-between gap-4 border-b border-neutral-200 bg-white px-3 pt-safe sm:px-5">
+        <header className="flex h-[52px] shrink-0 items-center justify-between gap-4 border-b border-line bg-canvas px-3 pt-safe sm:px-5">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setSidebarOpenMobile(true)}
               aria-label="Open menu"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-neutral-700 hover:bg-neutral-100 md:hidden"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-ink-muted hover:bg-hover md:hidden"
             >
               <Menu className="h-5 w-5" />
             </button>
             <div className="min-w-0">
-              <div className="truncate text-sm font-semibold text-neutral-950">
+              <div className="truncate text-sm font-semibold text-ink">
                 {activeConversation?.title || currentMode.label}
               </div>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2">
             {catalog && (
-              <span className="hidden text-xs text-neutral-500 sm:inline tabular-nums">
+              <span className="hidden text-xs text-ink-subtle lg:inline tabular-nums">
                 {connectedCount}/3 providers ready
               </span>
             )}
             <button
               type="button"
+              onClick={cycleTheme}
+              aria-label={`Theme: ${activeThemeLabel}. Tap to change theme.`}
+              className="flex h-9 items-center gap-1.5 rounded-lg border border-line bg-elevated px-2.5 text-xs font-medium text-ink hover:bg-hover transition-colors whitespace-nowrap shrink-0"
+            >
+              <Palette className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{activeThemeLabel}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setSettingsOpen(true)}
               aria-label="Configure models"
-              className="flex h-9 items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-2.5 text-xs font-medium text-neutral-800 hover:bg-neutral-50 transition-colors whitespace-nowrap shrink-0"
+              className="flex h-9 items-center gap-1.5 rounded-lg border border-line bg-elevated px-2.5 text-xs font-medium text-ink hover:bg-hover transition-colors whitespace-nowrap shrink-0"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Models</span>
@@ -626,14 +672,14 @@ export default function App() {
             {errorBanner && (
               <div
                 role="alert"
-                className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-neutral-300 bg-neutral-50 px-4 py-3 text-sm text-neutral-800"
+                className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line-strong bg-subtle px-4 py-3 text-sm text-ink"
               >
                 <span className="min-w-0 flex-1">{errorBanner}</span>
                 {lastSubmission && !sending && (
                   <button
                     type="button"
                     onClick={handleRetryLast}
-                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-neutral-300 bg-white px-3 text-xs font-medium text-neutral-900 hover:bg-neutral-100 whitespace-nowrap shrink-0"
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-line-strong bg-elevated px-3 text-xs font-medium text-ink hover:bg-hover whitespace-nowrap shrink-0"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     <span>Retry</span>
@@ -644,40 +690,73 @@ export default function App() {
 
             {loadingMessages ? (
               <div className="space-y-4 py-8">
-                <div className="h-4 w-1/3 rounded bg-neutral-100" />
-                <div className="h-20 w-full rounded-lg bg-neutral-100" />
-                <div className="h-4 w-2/3 rounded bg-neutral-100" />
+                <div className="h-4 w-1/3 rounded bg-subtle" />
+                <div className="h-20 w-full rounded-lg bg-subtle" />
+                <div className="h-4 w-2/3 rounded bg-subtle" />
               </div>
             ) : messages.length === 0 ? (
               <div className="flex min-h-[52vh] flex-col items-center justify-center py-8 text-center">
                 <h1
-                  className="text-2xl font-semibold tracking-tight text-neutral-950 sm:text-3xl"
+                  className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl"
                   style={{ textWrap: 'balance' }}
                 >
-                  {currentMode.label}
+                  {displayName ? `Hello, ${displayName}` : currentMode.label}
                 </h1>
-                <p className="mt-2.5 max-w-md text-sm leading-relaxed text-neutral-600">
+                {displayName && (
+                  <div className="mt-1.5 text-sm font-medium text-ink-muted">
+                    {currentMode.label}
+                  </div>
+                )}
+                <p className="mt-2 max-w-md text-sm leading-relaxed text-ink-subtle">
                   {currentMode.description}
                 </p>
 
-                <div className="mt-6 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs text-neutral-500">
-                  <span>Gemini</span>
-                  <span aria-hidden="true">·</span>
-                  <span>GroqCloud</span>
-                  <span aria-hidden="true">·</span>
-                  <span>OpenRouter Free A</span>
-                  <span aria-hidden="true">·</span>
-                  <span>OpenRouter Free B</span>
+                {studyStats.totalQuestions > 0 && (
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs text-ink-subtle tabular-nums">
+                    {studyStats.streakDays > 0 && (
+                      <>
+                        <span>
+                          {studyStats.streakDays}-day streak
+                        </span>
+                        <span aria-hidden="true">·</span>
+                      </>
+                    )}
+                    <span>
+                      {studyStats.questionsThisWeek}{' '}
+                      {studyStats.questionsThisWeek === 1 ? 'question' : 'questions'} this week
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {conversations.length}{' '}
+                      {conversations.length === 1 ? 'chat' : 'chats'} saved
+                    </span>
+                  </div>
+                )}
+
+                {/* One-tap student study shortcuts */}
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
+                  {QUICK_STUDY_TOOLS.map((tool) => (
+                    <button
+                      key={tool.label}
+                      type="button"
+                      onClick={() =>
+                        setPrefillRequest({ text: tool.prompt, seq: Date.now() })
+                      }
+                      className="min-h-[36px] rounded-lg border border-line bg-subtle px-3.5 text-xs font-medium text-ink hover:border-line-strong hover:bg-hover transition-colors whitespace-nowrap shrink-0"
+                    >
+                      {tool.label}
+                    </button>
+                  ))}
                 </div>
 
-                <div className="mt-8 grid w-full max-w-xl grid-cols-1 gap-2.5 sm:grid-cols-3 text-left">
+                <div className="mt-7 grid w-full max-w-xl grid-cols-1 gap-2.5 sm:grid-cols-3 text-left">
                   {currentMode.starterPrompts.map((starter) => (
                     <button
                       key={starter}
                       type="button"
                       onClick={() => void handleSend(starter, null)}
                       disabled={sending}
-                      className="rounded-xl border border-neutral-200 bg-white p-3.5 text-left text-xs leading-relaxed text-neutral-700 hover:border-neutral-400 hover:bg-neutral-50 transition-colors"
+                      className="rounded-xl border border-line bg-elevated p-3.5 text-left text-xs leading-relaxed text-ink-muted hover:border-line-strong hover:bg-hover hover:text-ink transition-colors"
                     >
                       {starter}
                     </button>
@@ -694,9 +773,9 @@ export default function App() {
                   if (isUser) {
                     return (
                       <div key={msg.id} className="flex justify-end">
-                        <div className="max-w-[85%] rounded-2xl bg-neutral-100 px-4 py-3 text-[15px] leading-relaxed text-neutral-950 sm:max-w-[75%]">
+                        <div className="max-w-[85%] rounded-2xl bg-user px-4 py-3 text-[15px] leading-relaxed text-ink sm:max-w-[75%]">
                           {msg.attachmentName && (
-                            <div className="mb-1.5 flex items-center gap-1.5 text-xs text-neutral-500">
+                            <div className="mb-1.5 flex items-center gap-1.5 text-xs text-ink-subtle">
                               <FileText className="h-3.5 w-3.5 shrink-0" />
                               <span className="truncate">{msg.attachmentName}</span>
                             </div>
@@ -710,9 +789,9 @@ export default function App() {
                   }
 
                   return (
-                    <article key={msg.id} className="border-b border-neutral-100 pb-6 last:border-b-0">
-                      <div className="mb-2.5 flex items-center gap-2 text-xs text-neutral-500">
-                        <span className="font-semibold text-neutral-900">NEXORA AI</span>
+                    <article key={msg.id} className="border-b border-line pb-6 last:border-b-0">
+                      <div className="mb-2.5 flex items-center gap-2 text-xs text-ink-subtle">
+                        <span className="font-semibold text-ink">NEXORA AI</span>
                         {msg.synthesisMeta && (
                           <>
                             <span aria-hidden="true">·</span>
@@ -723,19 +802,7 @@ export default function App() {
                         )}
                       </div>
 
-                      {msg.generatedImage ? (
-                        <div className="space-y-3">
-                          <img
-                            src={msg.generatedImage}
-                            alt="Generated visual from Image Studio"
-                            referrerPolicy="no-referrer"
-                            className="max-w-full rounded-lg border border-neutral-200"
-                          />
-                          <MarkdownContent content={msg.content} />
-                        </div>
-                      ) : (
-                        <MarkdownContent content={msg.content} />
-                      )}
+                      <MarkdownContent content={msg.content} />
 
                       <AnswerActions
                         title={activeConversation?.title || 'NEXORA Answer'}
@@ -753,23 +820,19 @@ export default function App() {
                 })}
 
                 {sending && (
-                  <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 text-sm text-neutral-700">
-                    <div className="font-medium text-neutral-900">
-                      {activeMode === 'image'
-                        ? 'Generating visual via free-tier service…'
-                        : 'Querying 4 AI models and synthesizing one improved answer…'}
+                  <div className="rounded-xl border border-line bg-subtle p-4 text-sm text-ink-muted">
+                    <div className="font-medium text-ink">
+                      Getting answers from 4 AI models and combining the clearest one…
                     </div>
-                    {activeMode !== 'image' && (
-                      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-neutral-500">
-                        <span>Google Gemini</span>
-                        <span aria-hidden="true">·</span>
-                        <span>GroqCloud</span>
-                        <span aria-hidden="true">·</span>
-                        <span>OpenRouter Free A</span>
-                        <span aria-hidden="true">·</span>
-                        <span>OpenRouter Free B</span>
-                      </div>
-                    )}
+                    <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-subtle">
+                      <span>Google Gemini</span>
+                      <span aria-hidden="true">·</span>
+                      <span>GroqCloud</span>
+                      <span aria-hidden="true">·</span>
+                      <span>OpenRouter Free A</span>
+                      <span aria-hidden="true">·</span>
+                      <span>OpenRouter Free B</span>
+                    </div>
                   </div>
                 )}
               </div>
@@ -785,6 +848,7 @@ export default function App() {
           loading={sending}
           onSend={handleSend}
           quotaNote={quotaNote}
+          prefillRequest={prefillRequest}
         />
       </div>
 

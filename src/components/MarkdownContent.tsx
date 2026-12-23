@@ -35,13 +35,13 @@ function CodeBlock({ className, children }: { className?: string; children?: Rea
   };
 
   return (
-    <div className="my-3 overflow-hidden rounded-lg border border-neutral-200 bg-neutral-50">
-      <div className="flex items-center justify-between border-b border-neutral-200 bg-neutral-100/70 px-3 py-1.5 text-xs text-neutral-600">
+    <div className="my-3 overflow-hidden rounded-lg border border-line bg-subtle">
+      <div className="flex items-center justify-between border-b border-line bg-hover px-3 py-1.5 text-xs text-ink-muted">
         <span className="font-mono">{language}</span>
         <button
           type="button"
           onClick={() => void handleCopy()}
-          className="flex items-center gap-1 rounded px-2 py-0.5 text-xs text-neutral-700 hover:bg-neutral-200/70 transition-colors whitespace-nowrap shrink-0"
+          className="flex items-center gap-1 rounded px-2 py-0.5 text-xs text-ink hover:bg-canvas transition-colors whitespace-nowrap shrink-0"
         >
           {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
           <span>{copied ? 'Copied' : 'Copy'}</span>

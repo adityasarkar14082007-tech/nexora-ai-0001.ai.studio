@@ -22,6 +22,8 @@ export const GEMINI_MODELS: ModelOption[] = [
   },
 ];
 
+export const FAST_GEMINI_MANAGER_MODEL = 'gemini-3.5-flash-lite';
+
 const ALLOWED_GEMINI_MODELS = new Set(GEMINI_MODELS.map((m) => m.id));
 
 let cachedClient: GoogleGenAI | null = null;
@@ -79,7 +81,7 @@ export async function queryGemini(
     const contentBlocks: Array<Record<string, unknown>> = [];
 
     if (input.history.length > 0) {
-      const recent = input.history.slice(-8);
+      const recent = input.history.slice(-6);
       const transcript = recent
         .map((t) => `${t.role === 'user' ? 'User' : 'Assistant'}: ${t.content}`)
         .join('\n\n');
@@ -115,12 +117,33 @@ export async function queryGemini(
       text: input.prompt,
     });
 
-    const interaction = await client.interactions.create({
+    if (input.signal?.aborted) {
+      throw new Error('Request aborted');
+    }
+
+    const requestPromise = client.interactions.create({
       model: modelId,
       input: contentBlocks as unknown as string,
       system_instruction: input.systemInstruction,
       store: false,
     });
+
+    const interaction = input.signal
+      ? await new Promise<Awaited<typeof requestPromise>>((resolve, reject) => {
+          const onAbort = () => reject(new Error('Request aborted'));
+          input.signal!.addEventListener('abort', onAbort, { once: true });
+          requestPromise.then(
+            (res) => {
+              input.signal?.removeEventListener('abort', onAbort);
+              resolve(res);
+            },
+            (err) => {
+              input.signal?.removeEventListener('abort', onAbort);
+              reject(err);
+            },
+          );
+        })
+      : await requestPromise;
 
     const text = interaction.output_text?.trim() ?? '';
     if (!text) {

@@ -172,21 +172,21 @@ export async function queryOpenRouter(
   }
 
   // Hard guardrail: block paid OpenRouter models from running automatically
-  const freeCatalog = await listFreeOpenRouterModels();
-  const allowedFree =
-    input.modelId.endsWith(':free') ||
-    freeCatalog.some((m) => m.id === input.modelId);
-  if (!allowedFree) {
-    return {
-      slotId,
-      provider: 'openrouter',
-      label: slotLabel,
-      modelId: input.modelId,
-      status: 'error',
-      error: 'Blocked non-free OpenRouter model to protect against paid charges.',
-      latencyMs: Date.now() - start,
-      sources: [],
-    };
+  if (!input.modelId.endsWith(':free')) {
+    const freeCatalog = await listFreeOpenRouterModels();
+    const allowedFree = freeCatalog.some((m) => m.id === input.modelId);
+    if (!allowedFree) {
+      return {
+        slotId,
+        provider: 'openrouter',
+        label: slotLabel,
+        modelId: input.modelId,
+        status: 'error',
+        error: 'Blocked non-free OpenRouter model to protect against paid charges.',
+        latencyMs: Date.now() - start,
+        sources: [],
+      };
+    }
   }
 
   try {
@@ -194,7 +194,7 @@ export async function queryOpenRouter(
       { role: 'system', content: input.systemInstruction },
     ];
 
-    for (const turn of input.history.slice(-8)) {
+    for (const turn of input.history.slice(-6)) {
       messages.push({ role: turn.role, content: turn.content });
     }
 
@@ -219,7 +219,7 @@ export async function queryOpenRouter(
       body: JSON.stringify({
         model: input.modelId,
         messages,
-        max_tokens: 2048,
+        max_tokens: 1400,
       }),
       signal: input.signal,
     });

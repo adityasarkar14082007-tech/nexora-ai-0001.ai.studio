@@ -20,6 +20,14 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="NEXORA AI" />
+    <script>
+      try {
+        var t = localStorage.getItem('nexora-theme');
+        if (t === 'paper' || t === 'midnight' || t === 'matcha' || t === 'dusk') {
+          document.documentElement.dataset.theme = t;
+        }
+      } catch (e) {}
+    </script>
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -30,7 +38,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-white text-neutral-900 antialiased selection:bg-neutral-900 selection:text-white">
+  <body class="bg-canvas text-ink antialiased selection:bg-accent selection:text-accent-ink">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

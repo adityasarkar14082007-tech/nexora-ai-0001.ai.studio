@@ -6,8 +6,7 @@ export type AssistantModeId =
   | 'project'
   | 'research'
   | 'coding'
-  | 'pdf'
-  | 'image';
+  | 'pdf';
 
 export interface AssistantMode {
   id: AssistantModeId;
@@ -44,10 +43,6 @@ export interface ModelsCatalog {
       defaultModelA: string;
       defaultModelB: string;
       models: ModelOption[];
-    };
-    image: {
-      configured: boolean;
-      service: string;
     };
   };
 }
@@ -86,7 +81,6 @@ export interface ChatMessage {
   attachmentSize?: number | null;
   modelContributions?: ModelContribution[] | null;
   synthesisMeta?: SynthesisMeta | null;
-  generatedImage?: string | null;
   createdAt: string;
 }
 
@@ -121,4 +115,12 @@ export interface PendingAttachment {
   mimeType: string;
   base64: string;
   size: number;
+}
+
+export type ThemeId = 'paper' | 'midnight' | 'matcha' | 'dusk';
+
+export interface StudyStats {
+  streakDays: number;
+  questionsThisWeek: number;
+  totalQuestions: number;
 }

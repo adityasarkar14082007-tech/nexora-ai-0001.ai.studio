@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   conversations,
@@ -21,18 +21,43 @@ export async function getOrCreateUser(
   displayName?: string | null,
 ) {
   try {
+    const cleanName = displayName?.trim() || null;
+    const [existing] = await db
+      .select()
+      .from(users)
+      .where(eq(users.uid, uid))
+      .limit(1);
+
+    if (existing) {
+      const needsEmailUpdate = existing.email !== email && Boolean(email);
+      const needsNameFill = !existing.displayName?.trim() && Boolean(cleanName);
+      if (!needsEmailUpdate && !needsNameFill) {
+        return existing;
+      }
+      const [updated] = await db
+        .update(users)
+        .set({
+          email: needsEmailUpdate ? email : existing.email,
+          displayName: needsNameFill ? cleanName : existing.displayName,
+          updatedAt: new Date(),
+        })
+        .where(eq(users.id, existing.id))
+        .returning();
+      return updated;
+    }
+
     const [row] = await db
       .insert(users)
       .values({
         uid,
         email,
-        displayName: displayName ?? null,
+        displayName: cleanName,
       })
       .onConflictDoUpdate({
         target: users.uid,
         set: {
           email,
-          displayName: displayName ?? null,
+          displayName: sql`COALESCE(NULLIF(${users.displayName}, ''), EXCLUDED.display_name)`,
           updatedAt: new Date(),
         },
       })
@@ -40,6 +65,22 @@ export async function getOrCreateUser(
     return row;
   } catch (error) {
     sanitizeDbError('getOrCreateUser', error);
+  }
+}
+
+export async function updateDisplayNameForUser(userId: number, displayName: string) {
+  try {
+    const [row] = await db
+      .update(users)
+      .set({
+        displayName: displayName.trim(),
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, userId))
+      .returning();
+    return row ?? null;
+  } catch (error) {
+    sanitizeDbError('updateDisplayNameForUser', error);
   }
 }
 
@@ -280,7 +321,6 @@ export async function addMessage(input: {
   attachmentSize?: number | null;
   modelContributions?: StoredModelContribution[] | null;
   synthesisMeta?: StoredSynthesisMeta | null;
-  generatedImage?: string | null;
 }) {
   try {
     const [row] = await db
@@ -295,7 +335,6 @@ export async function addMessage(input: {
         attachmentSize: input.attachmentSize ?? null,
         modelContributions: input.modelContributions ?? null,
         synthesisMeta: input.synthesisMeta ?? null,
-        generatedImage: input.generatedImage ?? null,
       })
       .returning();
 
@@ -312,5 +351,57 @@ export async function addMessage(input: {
     return row;
   } catch (error) {
     sanitizeDbError('addMessage', error);
+  }
+}
+
+export interface StudyStats {
+  streakDays: number;
+  questionsThisWeek: number;
+  totalQuestions: number;
+}
+
+export async function getStudyStatsForUser(userId: number): Promise<StudyStats> {
+  try {
+    const rows = await db
+      .select({ createdAt: messages.createdAt })
+      .from(messages)
+      .where(and(eq(messages.userId, userId), eq(messages.role, 'user')))
+      .orderBy(desc(messages.createdAt));
+
+    const totalQuestions = rows.length;
+    if (totalQuestions === 0) {
+      return { streakDays: 0, questionsThisWeek: 0, totalQuestions: 0 };
+    }
+
+    const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    let questionsThisWeek = 0;
+    const activeDays = new Set<string>();
+
+    for (const row of rows) {
+      const d = row.createdAt instanceof Date ? row.createdAt : new Date(row.createdAt);
+      const ms = d.getTime();
+      if (ms >= weekAgo) questionsThisWeek++;
+      const dayKey = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+      activeDays.add(dayKey);
+    }
+
+    const toKey = (date: Date) =>
+      `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
+
+    const cursor = new Date();
+    // Keep streak alive if user hasn't asked yet today but asked yesterday
+    if (!activeDays.has(toKey(cursor))) {
+      cursor.setUTCDate(cursor.getUTCDate() - 1);
+    }
+
+    let streakDays = 0;
+    while (activeDays.has(toKey(cursor))) {
+      streakDays++;
+      cursor.setUTCDate(cursor.getUTCDate() - 1);
+    }
+
+    return { streakDays, questionsThisWeek, totalQuestions };
+  } catch (error) {
+    sanitizeDbError('getStudyStatsForUser', error);
   }
 }

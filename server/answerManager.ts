@@ -1,10 +1,16 @@
-import { getGeminiClient, isGeminiConfigured, resolveGeminiModel } from './providers/gemini.ts';
+import {
+  FAST_GEMINI_MANAGER_MODEL,
+  getGeminiClient,
+  isGeminiConfigured,
+  queryGemini,
+  resolveGeminiModel,
+} from './providers/gemini.ts';
 import { isGroqConfigured, queryGroq, resolveGroqModel } from './providers/groq.ts';
 import {
   queryOpenRouter,
   resolveTwoFreeOpenRouterModels,
 } from './providers/openrouter.ts';
-import { queryGemini } from './providers/gemini.ts';
+import { formatForHandwrittenNotes } from './formatNotes.ts';
 import {
   extractUrls,
   type AttachmentPayload,
@@ -35,7 +41,11 @@ Rules you MUST follow:
 3. Remove repetition and combine the clearest explanations, steps, examples, and structure.
 4. Highlight genuine uncertainty and flag any claim that appears unsupported, speculative, or unverifiable.
 5. Preserve useful source URLs mentioned by the models. Never invent or fabricate new URLs.
-6. Write the finalAnswer in clean Markdown suitable for college students and working professionals (clear headings, concise bullet points, fenced code blocks when helpful).
+6. Write the finalAnswer in proper, natural, publication-ready human language so anyone can understand it, write it in a book or notebook, or publish it online:
+   - Use clear, smooth, well-structured sentences, readable paragraphs, and plain headings instead of robotic shorthand, raw markup, HTML/JSON blobs, or choppy computer-style text.
+   - Do NOT wrap ordinary words, numbers, or math expressions in inline code backticks. Only use fenced code blocks when the user specifically asks for programming code, commands, or software syntax.
+   - Explain any required technical terms briefly in everyday words.
+   - For math, formulas, or derivations: never use raw LaTeX delimiters or commands (no $, $$, \\(, \\), \\[, \\], \\frac, \\sqrt, \\times, \\cdot, \\pm, \\leq, \\geq, \\neq, \\text, \\begin, or \\end). Write everyday symbols directly (-, =, ×, ÷, ±, ≤, ≥, ≠, ≈, →, √x, √(a + b), x², x³, and plain fractions like (a + b) / (c - d)), present every step on its own line with a brief plain-English explanation, and finish with a clear **Final Answer:** line.
 7. Return strictly valid JSON matching the requested schema.`;
 
 const SYNTHESIS_SCHEMA = {
@@ -75,13 +85,33 @@ const SYNTHESIS_SCHEMA = {
   ],
 };
 
-function withTimeout(ms: number): { signal: AbortSignal; cleanup: () => void } {
+const PROVIDER_TIMEOUT_MS = 14000;
+const QUORUM_GRACE_MS = 2500;
+const MANAGER_TIMEOUT_MS = 14000;
+const MANAGER_DRAFT_MAX_CHARS = 4000;
+
+function withTimeout(ms: number): {
+  controller: AbortController;
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
   return {
+    controller,
     signal: controller.signal,
     cleanup: () => clearTimeout(timer),
   };
+}
+
+function raceWithTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out`)), ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
 }
 
 function parseSynthesisJson(raw: string, fallbackSources: string[]): {
@@ -139,25 +169,42 @@ async function runGeminiManager(
   managerInput: string,
   modelId: string,
   allowedSources: string[],
-): Promise<ReturnType<typeof parseSynthesisJson>> {
+): Promise<{ parsed: ReturnType<typeof parseSynthesisJson>; modelUsed: string } | null> {
   const client = getGeminiClient();
   if (!client) return null;
 
-  const interaction = await client.interactions.create({
-    model: resolveGeminiModel(modelId),
-    input: managerInput,
-    system_instruction: MANAGER_SYSTEM_PROMPT,
-    store: false,
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: SYNTHESIS_SCHEMA,
-    },
-  });
+  const fastModel = resolveGeminiModel(FAST_GEMINI_MANAGER_MODEL);
+  const candidates =
+    fastModel !== modelId ? [fastModel, resolveGeminiModel(modelId)] : [fastModel];
 
-  const raw = interaction.output_text?.trim() ?? '';
-  if (!raw) return null;
-  return parseSynthesisJson(raw, allowedSources);
+  for (const candidate of candidates) {
+    try {
+      const interaction = await raceWithTimeout(
+        client.interactions.create({
+          model: candidate,
+          input: managerInput,
+          system_instruction: MANAGER_SYSTEM_PROMPT,
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: SYNTHESIS_SCHEMA,
+          },
+        }),
+        MANAGER_TIMEOUT_MS,
+        'Gemini manager',
+      );
+      const raw = interaction.output_text?.trim() ?? '';
+      if (!raw) continue;
+      const parsed = parseSynthesisJson(raw, allowedSources);
+      if (parsed) {
+        return { parsed, modelUsed: candidate };
+      }
+    } catch {
+      // Fall through to secondary Gemini model or Groq manager
+    }
+  }
+  return null;
 }
 
 async function runGroqManager(
@@ -170,7 +217,7 @@ async function runGroqManager(
   const modelId = await resolveGroqModel(preferredGroqModel);
   if (!modelId) return null;
 
-  const { signal, cleanup } = withTimeout(30000);
+  const { signal, cleanup } = withTimeout(MANAGER_TIMEOUT_MS);
   try {
     const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
@@ -188,7 +235,7 @@ async function runGroqManager(
             content: `${managerInput}\n\nReturn a JSON object with keys: finalAnswer (string), disagreements (string[]), uncertainties (string[]), unsupportedClaims (string[]), sources (string[]).`,
           },
         ],
-        max_tokens: 3000,
+        max_tokens: 2200,
       }),
       signal,
     });
@@ -212,91 +259,161 @@ export async function runMultiAiPipeline(options: OrchestrateOptions): Promise<{
   synthesis: SynthesisResult;
 }> {
   const geminiModel = resolveGeminiModel(options.geminiModel);
-  const groqModel = await resolveGroqModel(options.groqModel);
-  const [orModelA, orModelB] = await resolveTwoFreeOpenRouterModels(
+
+  const t1 = withTimeout(PROVIDER_TIMEOUT_MS);
+  const t2 = withTimeout(PROVIDER_TIMEOUT_MS);
+  const t3 = withTimeout(PROVIDER_TIMEOUT_MS);
+  const t4 = withTimeout(PROVIDER_TIMEOUT_MS);
+  const timers = [t1, t2, t3, t4];
+
+  // Kick off Gemini immediately while resolving Groq & OpenRouter models in parallel
+  const meta: Array<{
+    slotId: string;
+    provider: 'gemini' | 'groq' | 'openrouter';
+    label: string;
+    modelId: string;
+  }> = [
+    { slotId: 'gemini-1', provider: 'gemini', label: 'Google Gemini', modelId: geminiModel },
+    { slotId: 'groq-1', provider: 'groq', label: 'GroqCloud', modelId: options.groqModel || 'resolving' },
+    { slotId: 'openrouter-1', provider: 'openrouter', label: 'OpenRouter Free A', modelId: options.openrouterModelA || 'resolving' },
+    { slotId: 'openrouter-2', provider: 'openrouter', label: 'OpenRouter Free B', modelId: options.openrouterModelB || 'resolving' },
+  ];
+
+  const groqPromise = resolveGroqModel(options.groqModel).then((modelId) => {
+    meta[1].modelId = modelId || 'unavailable';
+    return queryGroq(
+      {
+        prompt: options.prompt,
+        systemInstruction: options.systemInstruction,
+        history: options.history,
+        attachment: options.attachment,
+        modelId,
+        signal: t2.signal,
+      },
+      'groq-1',
+    );
+  });
+
+  const openRouterResolved = resolveTwoFreeOpenRouterModels(
     options.openrouterModelA,
     options.openrouterModelB,
   );
 
-  const t1 = withTimeout(35000);
-  const t2 = withTimeout(35000);
-  const t3 = withTimeout(35000);
-  const t4 = withTimeout(35000);
+  const orAPromise = openRouterResolved.then(([orModelA]) => {
+    meta[2].modelId = orModelA || 'unavailable';
+    return queryOpenRouter(
+      {
+        prompt: options.prompt,
+        systemInstruction: options.systemInstruction,
+        history: options.history,
+        attachment: options.attachment,
+        modelId: orModelA,
+        signal: t3.signal,
+      },
+      'openrouter-1',
+      'OpenRouter Free A',
+    );
+  });
 
-  let settled: PromiseSettledResult<ProviderResponse>[];
+  const orBPromise = openRouterResolved.then(([, orModelB]) => {
+    meta[3].modelId = orModelB || 'unavailable';
+    return queryOpenRouter(
+      {
+        prompt: options.prompt,
+        systemInstruction: options.systemInstruction,
+        history: options.history,
+        attachment: options.attachment,
+        modelId: orModelB,
+        signal: t4.signal,
+      },
+      'openrouter-2',
+      'OpenRouter Free B',
+    );
+  });
+
+  const geminiPromise = queryGemini(
+    {
+      prompt: options.prompt,
+      systemInstruction: options.systemInstruction,
+      history: options.history,
+      attachment: options.attachment,
+      modelId: geminiModel,
+      signal: t1.signal,
+    },
+    'gemini-1',
+  );
+
+  const tasks = [geminiPromise, groqPromise, orAPromise, orBPromise];
+  const results: Array<ProviderResponse | undefined> = new Array(tasks.length);
+
+  // Smart quorum: once 2 models succeed, give stragglers only a short grace window
+  // so slow free models never stall the entire answer.
   try {
-    settled = await Promise.allSettled([
-      queryGemini(
-        {
-          prompt: options.prompt,
-          systemInstruction: options.systemInstruction,
-          history: options.history,
-          attachment: options.attachment,
-          modelId: geminiModel,
-          signal: t1.signal,
-        },
-        'gemini-1',
-      ),
-      queryGroq(
-        {
-          prompt: options.prompt,
-          systemInstruction: options.systemInstruction,
-          history: options.history,
-          attachment: options.attachment,
-          modelId: groqModel,
-          signal: t2.signal,
-        },
-        'groq-1',
-      ),
-      queryOpenRouter(
-        {
-          prompt: options.prompt,
-          systemInstruction: options.systemInstruction,
-          history: options.history,
-          attachment: options.attachment,
-          modelId: orModelA,
-          signal: t3.signal,
-        },
-        'openrouter-1',
-        'OpenRouter Free A',
-      ),
-      queryOpenRouter(
-        {
-          prompt: options.prompt,
-          systemInstruction: options.systemInstruction,
-          history: options.history,
-          attachment: options.attachment,
-          modelId: orModelB,
-          signal: t4.signal,
-        },
-        'openrouter-2',
-        'OpenRouter Free B',
-      ),
-    ]);
+    await new Promise<void>((resolve) => {
+      let settledCount = 0;
+      let okCount = 0;
+      let done = false;
+      let graceTimer: ReturnType<typeof setTimeout> | undefined;
+
+      let safetyTimer: ReturnType<typeof setTimeout> | undefined;
+
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (graceTimer) clearTimeout(graceTimer);
+        if (safetyTimer) clearTimeout(safetyTimer);
+        for (let i = 0; i < timers.length; i++) {
+          if (!results[i]) {
+            timers[i].controller.abort();
+          }
+        }
+        resolve();
+      };
+
+      tasks.forEach((task, idx) => {
+        task
+          .then((res) => {
+            results[idx] = res;
+            if (res.status === 'ok' && Boolean(res.text?.trim())) {
+              okCount++;
+            }
+          })
+          .catch(() => {
+            results[idx] = {
+              ...meta[idx],
+              status: 'error',
+              error: 'Unexpected provider error.',
+              latencyMs: 0,
+              sources: [],
+            };
+          })
+          .finally(() => {
+            settledCount++;
+            if (settledCount === tasks.length) {
+              finish();
+            } else if (okCount >= 2 && !graceTimer && !done) {
+              graceTimer = setTimeout(finish, QUORUM_GRACE_MS);
+            }
+          });
+      });
+
+      // Absolute safety cutoff slightly after per-provider timeout
+      safetyTimer = setTimeout(finish, PROVIDER_TIMEOUT_MS + 500);
+    });
   } finally {
-    t1.cleanup();
-    t2.cleanup();
-    t3.cleanup();
-    t4.cleanup();
+    timers.forEach((t) => t.cleanup());
   }
 
-  const contributions: ProviderResponse[] = settled.map((result, idx) => {
-    if (result.status === 'fulfilled') {
-      return result.value;
-    }
-    const meta = [
-      { slotId: 'gemini-1', provider: 'gemini' as const, label: 'Google Gemini', modelId: geminiModel },
-      { slotId: 'groq-1', provider: 'groq' as const, label: 'GroqCloud', modelId: groqModel || 'unavailable' },
-      { slotId: 'openrouter-1', provider: 'openrouter' as const, label: 'OpenRouter Free A', modelId: orModelA || 'unavailable' },
-      { slotId: 'openrouter-2', provider: 'openrouter' as const, label: 'OpenRouter Free B', modelId: orModelB || 'unavailable' },
-    ][idx];
-    return {
-      ...meta,
-      status: 'error',
-      error: 'Unexpected provider error.',
-      latencyMs: 0,
-      sources: [],
-    };
+  const contributions: ProviderResponse[] = meta.map((m, idx) => {
+    return (
+      results[idx] ?? {
+        ...m,
+        status: 'timeout',
+        error: 'Skipped after faster models completed to keep responses snappy.',
+        latencyMs: PROVIDER_TIMEOUT_MS,
+        sources: [],
+      }
+    );
   });
 
   const successful = contributions.filter(
@@ -336,7 +453,7 @@ export async function runMultiAiPipeline(options: OrchestrateOptions): Promise<{
     return {
       contributions,
       synthesis: {
-        finalAnswer: sole.text ?? '',
+        finalAnswer: formatForHandwrittenNotes(sole.text ?? ''),
         managerProvider: sole.provider === 'openrouter' ? 'none' : sole.provider,
         managerModel: sole.modelId,
         disagreements: [],
@@ -358,10 +475,10 @@ export async function runMultiAiPipeline(options: OrchestrateOptions): Promise<{
       ? `\nATTACHED FILE: ${options.attachment.name} (${options.attachment.mimeType})`
       : '',
     `\nINDEPENDENT MODEL RESPONSES (${successful.length} of ${contributions.length} succeeded):`,
-    ...successful.map(
-      (c, idx) =>
-        `\n--- Model ${idx + 1}: ${c.label} (${c.modelId}) ---\n${c.text}`,
-    ),
+    ...successful.map((c, idx) => {
+      const draft = (c.text ?? '').slice(0, MANAGER_DRAFT_MAX_CHARS);
+      return `\n--- Model ${idx + 1}: ${c.label} (${c.modelId}) ---\n${draft}`;
+    }),
     `\nAVAILABLE SOURCE URLS FOUND IN RESPONSES:\n${allSources.length > 0 ? allSources.join('\n') : 'None'}`,
   ].join('\n');
 
@@ -373,14 +490,15 @@ export async function runMultiAiPipeline(options: OrchestrateOptions): Promise<{
   for (const candidate of order) {
     if (candidate === 'gemini' && isGeminiConfigured()) {
       try {
-        const parsed = await runGeminiManager(managerInput, geminiModel, allSources);
-        if (parsed) {
+        const res = await runGeminiManager(managerInput, geminiModel, allSources);
+        if (res?.parsed) {
           return {
             contributions,
             synthesis: {
-              ...parsed,
+              ...res.parsed,
+              finalAnswer: formatForHandwrittenNotes(res.parsed.finalAnswer),
               managerProvider: 'gemini',
-              managerModel: geminiModel,
+              managerModel: res.modelUsed,
               succeededCount: successful.length,
               totalCount: contributions.length,
             },
@@ -399,6 +517,7 @@ export async function runMultiAiPipeline(options: OrchestrateOptions): Promise<{
             contributions,
             synthesis: {
               ...res.parsed,
+              finalAnswer: formatForHandwrittenNotes(res.parsed.finalAnswer),
               managerProvider: 'groq',
               managerModel: res.modelUsed,
               succeededCount: successful.length,
@@ -417,7 +536,7 @@ export async function runMultiAiPipeline(options: OrchestrateOptions): Promise<{
   return {
     contributions,
     synthesis: {
-      finalAnswer: primary.text ?? '',
+      finalAnswer: formatForHandwrittenNotes(primary.text ?? ''),
       managerProvider: 'none',
       managerModel: primary.modelId,
       disagreements: [],

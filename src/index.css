@@ -3,6 +3,93 @@
 @theme {
   --font-sans: "DM Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: var(--bg);
+  --color-subtle: var(--bg-subtle);
+  --color-elevated: var(--bg-elevated);
+  --color-user: var(--bg-user);
+  --color-hover: var(--bg-hover);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-ink-subtle: var(--ink-subtle);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-hover: var(--accent-hover);
+}
+
+:root,
+[data-theme="paper"] {
+  --bg: #ffffff;
+  --bg-subtle: #f6f6f6;
+  --bg-elevated: #ffffff;
+  --bg-user: #f1f1f1;
+  --bg-hover: #eaeaea;
+  --border: #e5e5e5;
+  --border-strong: #cfcfcf;
+  --ink: #111111;
+  --ink-muted: #525252;
+  --ink-subtle: #737373;
+  --accent: #111111;
+  --accent-ink: #ffffff;
+  --accent-hover: #262626;
+  --link-line: #a3a3a3;
+  color-scheme: light;
+}
+
+[data-theme="midnight"] {
+  --bg: #0c0d10;
+  --bg-subtle: #13151b;
+  --bg-elevated: #171a22;
+  --bg-user: #1f232d;
+  --bg-hover: #222632;
+  --border: #262b38;
+  --border-strong: #394052;
+  --ink: #f3f4f6;
+  --ink-muted: #b4bac7;
+  --ink-subtle: #8c94a6;
+  --accent: #f3f4f6;
+  --accent-ink: #0c0d10;
+  --accent-hover: #ffffff;
+  --link-line: #5b6375;
+  color-scheme: dark;
+}
+
+[data-theme="matcha"] {
+  --bg: #f6f8f4;
+  --bg-subtle: #ecf1e7;
+  --bg-elevated: #fafcf8;
+  --bg-user: #e1ebdc;
+  --bg-hover: #dee8d8;
+  --border: #d2decb;
+  --border-strong: #b6c9ac;
+  --ink: #172619;
+  --ink-muted: #425745;
+  --ink-subtle: #5c705e;
+  --accent: #223b26;
+  --accent-ink: #f6f8f4;
+  --accent-hover: #2f5034;
+  --link-line: #8fa68e;
+  color-scheme: light;
+}
+
+[data-theme="dusk"] {
+  --bg: #f7f3ec;
+  --bg-subtle: #ede6da;
+  --bg-elevated: #fbf8f3;
+  --bg-user: #e5dcce;
+  --bg-hover: #e2d8c8;
+  --border: #d8cebd;
+  --border-strong: #c4b69f;
+  --ink: #231c15;
+  --ink-muted: #584a3c;
+  --ink-subtle: #736352;
+  --accent: #2d2116;
+  --accent-ink: #f7f3ec;
+  --accent-hover: #423122;
+  --link-line: #a69580;
+  color-scheme: light;
 }
 
 @layer base {
@@ -11,20 +98,25 @@
   #root {
     height: 100%;
     font-family: var(--font-sans);
-    background-color: #ffffff;
-    color: #111111;
+    background-color: var(--bg);
+    color: var(--ink);
   }
 
   button:not(:disabled),
   a[href] {
     cursor: pointer;
   }
+
+  select option {
+    background-color: var(--bg-elevated);
+    color: var(--ink);
+  }
 }
 
 .nexora-prose {
   font-size: 0.9375rem;
   line-height: 1.65;
-  color: #171717;
+  color: var(--ink);
   max-width: 68ch;
 }
 
@@ -41,7 +133,7 @@
 .nexora-prose h3,
 .nexora-prose h4 {
   font-weight: 600;
-  color: #0a0a0a;
+  color: var(--ink);
   letter-spacing: -0.015em;
   margin-top: 1.35rem;
   margin-bottom: 0.5rem;
@@ -71,35 +163,35 @@
 
 .nexora-prose strong {
   font-weight: 600;
-  color: #0a0a0a;
+  color: var(--ink);
 }
 
 .nexora-prose a {
-  color: #0a0a0a;
+  color: var(--ink);
   text-decoration: underline;
   text-underline-offset: 2px;
-  text-decoration-color: #a3a3a3;
+  text-decoration-color: var(--link-line);
 }
 
 .nexora-prose a:hover {
-  text-decoration-color: #0a0a0a;
+  text-decoration-color: var(--ink);
 }
 
 .nexora-prose code {
   font-family: var(--font-mono);
   font-size: 0.84em;
-  background-color: #f5f5f5;
+  background-color: var(--bg-subtle);
   padding: 0.12rem 0.35rem;
   border-radius: 0.25rem;
-  color: #171717;
+  color: var(--ink);
 }
 
 .nexora-prose pre {
   font-family: var(--font-mono);
   font-size: 0.82rem;
   line-height: 1.55;
-  background-color: #f5f5f5;
-  border: 1px solid #e5e5e5;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border);
   border-radius: 0.5rem;
   padding: 0.9rem 1rem;
   overflow-x: auto;
@@ -115,10 +207,10 @@
 .nexora-prose blockquote {
   margin: 0.85rem 0;
   padding: 0.6rem 0.95rem;
-  background-color: #fafafa;
-  border: 1px solid #e5e5e5;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border);
   border-radius: 0.5rem;
-  color: #404040;
+  color: var(--ink-muted);
 }
 
 .nexora-prose table {
@@ -131,19 +223,19 @@
 
 .nexora-prose th,
 .nexora-prose td {
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--border);
   padding: 0.45rem 0.65rem;
   text-align: left;
 }
 
 .nexora-prose th {
-  background-color: #f5f5f5;
+  background-color: var(--bg-subtle);
   font-weight: 600;
 }
 
 .nexora-prose hr {
   border: none;
-  border-top: 1px solid #e5e5e5;
+  border-top: 1px solid var(--border);
   margin: 1.25rem 0;
 }
 

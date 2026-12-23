@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, FileText, Paperclip, X } from 'lucide-react';
 import type { AssistantModeId, PendingAttachment } from '../types.ts';
 
@@ -9,6 +9,7 @@ interface ComposerProps {
   loading: boolean;
   onSend: (prompt: string, attachment: PendingAttachment | null) => Promise<void>;
   quotaNote?: string | null;
+  prefillRequest?: { text: string; seq: number } | null;
 }
 
 const ACCEPTED_EXT = '.pdf,.txt,.md,.csv,.json,.png,.jpg,.jpeg,.webp';
@@ -22,16 +23,28 @@ function formatBytes(bytes: number): string {
 
 export function Composer({
   placeholder,
-  mode,
   disabled,
   loading,
   onSend,
   quotaNote,
+  prefillRequest,
 }: ComposerProps) {
   const [prompt, setPrompt] = useState('');
   const [attachment, setAttachment] = useState<PendingAttachment | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!prefillRequest) return;
+    setPrompt(prefillRequest.text);
+    const el = textareaRef.current;
+    if (el) {
+      el.focus();
+      const len = prefillRequest.text.length;
+      el.setSelectionRange(len, len);
+    }
+  }, [prefillRequest]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -102,18 +115,18 @@ export function Composer({
   };
 
   return (
-    <div className="border-t border-neutral-200 bg-white px-3 pt-3 pb-safe sm:px-6">
+    <div className="border-t border-line bg-canvas px-3 pt-3 pb-safe sm:px-6">
       <div className="mx-auto max-w-3xl">
         {fileError && (
-          <p className="mb-2 text-xs text-neutral-700">{fileError}</p>
+          <p className="mb-2 text-xs text-ink-muted">{fileError}</p>
         )}
 
         {attachment && (
-          <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs">
-            <div className="flex min-w-0 items-center gap-2 text-neutral-800">
-              <FileText className="h-4 w-4 shrink-0 text-neutral-500" />
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-line bg-subtle px-3 py-2 text-xs">
+            <div className="flex min-w-0 items-center gap-2 text-ink">
+              <FileText className="h-4 w-4 shrink-0 text-ink-subtle" />
               <span className="truncate font-medium">{attachment.name}</span>
-              <span className="text-neutral-500 tabular-nums shrink-0">
+              <span className="text-ink-subtle tabular-nums shrink-0">
                 {formatBytes(attachment.size)}
               </span>
             </div>
@@ -121,37 +134,34 @@ export function Composer({
               type="button"
               onClick={() => setAttachment(null)}
               aria-label="Remove attachment"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-200 hover:text-neutral-900"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-ink-subtle hover:bg-hover hover:text-ink"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
         )}
 
-        <div className="flex items-end gap-2 rounded-xl border border-neutral-300 bg-white p-2 focus-within:border-neutral-900 transition-colors">
-          {mode !== 'image' && (
-            <>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept={ACCEPTED_EXT}
-                onChange={handleFileChange}
-                className="hidden"
-                aria-label="Attach PDF, document, or image"
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={disabled || loading}
-                aria-label="Attach file"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 disabled:opacity-40 transition-colors"
-              >
-                <Paperclip className="h-4 w-4" />
-              </button>
-            </>
-          )}
+        <div className="flex items-end gap-2 rounded-xl border border-line-strong bg-elevated p-2 focus-within:border-ink transition-colors">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept={ACCEPTED_EXT}
+            onChange={handleFileChange}
+            className="hidden"
+            aria-label="Attach PDF, document, or image"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={disabled || loading}
+            aria-label="Attach file"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-ink-muted hover:bg-hover hover:text-ink disabled:opacity-40 transition-colors"
+          >
+            <Paperclip className="h-4 w-4" />
+          </button>
 
           <textarea
+            ref={textareaRef}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             onKeyDown={handleKeyDown}
@@ -159,7 +169,7 @@ export function Composer({
             rows={1}
             disabled={disabled || loading}
             aria-label="Message input"
-            className="max-h-40 min-h-[40px] flex-1 resize-none bg-transparent py-2 px-1 text-[15px] leading-snug text-neutral-900 placeholder:text-neutral-400 focus:outline-none disabled:opacity-50"
+            className="max-h-40 min-h-[40px] flex-1 resize-none bg-transparent py-2 px-1 text-[15px] leading-snug text-ink placeholder:text-ink-subtle focus:outline-none disabled:opacity-50"
             style={{ fieldSizing: 'content' } as React.CSSProperties}
           />
 
@@ -168,18 +178,14 @@ export function Composer({
             onClick={() => void handleSubmit()}
             disabled={!prompt.trim() || disabled || loading}
             aria-label="Send message"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-neutral-900 text-white hover:bg-neutral-800 disabled:bg-neutral-200 disabled:text-neutral-400 transition-colors"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-ink hover:bg-accent-hover disabled:bg-subtle disabled:text-ink-subtle transition-colors"
           >
             <ArrowUp className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-neutral-500">
-          <span>
-            {mode === 'image'
-              ? 'Free-tier image service · No paid billing activated automatically'
-              : '4 independent models · One combined answer · Verify critical facts'}
-          </span>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-ink-subtle">
+          <span>4 independent models · One combined answer · Verify critical facts</span>
           {quotaNote && <span className="tabular-nums">{quotaNote}</span>}
         </div>
       </div>

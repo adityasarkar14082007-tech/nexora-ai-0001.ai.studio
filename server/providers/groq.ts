@@ -147,7 +147,7 @@ export async function queryGroq(
       { role: 'system', content: input.systemInstruction },
     ];
 
-    for (const turn of input.history.slice(-8)) {
+    for (const turn of input.history.slice(-6)) {
       messages.push({ role: turn.role, content: turn.content });
     }
 

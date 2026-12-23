@@ -6,8 +6,7 @@ export type AssistantModeId =
   | 'project'
   | 'research'
   | 'coding'
-  | 'pdf'
-  | 'image';
+  | 'pdf';
 
 export interface AttachmentPayload {
   name: string;

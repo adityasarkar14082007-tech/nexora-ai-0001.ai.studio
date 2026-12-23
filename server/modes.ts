@@ -95,24 +95,25 @@ export const ASSISTANT_MODES: AssistantModeConfig[] = [
       'Extract all action items, deadlines, and open risks from these notes',
     ],
   },
-  {
-    id: 'image',
-    label: 'Image Studio',
-    shortLabel: 'Images',
-    description: 'Generate visual assets when a free-tier image service is configured.',
-    systemPrompt:
-      'You help craft precise, composition-ready visual prompts for diagrams, presentation covers, and editorial imagery.',
-    placeholder: 'Describe the diagram, illustration, or cover visual you want to generate…',
-    starterPrompts: [
-      'Minimalist monochrome architectural diagram of a multi-model AI pipeline',
-      'Clean flat geometric notebook cover illustration in black and white',
-      'Isometric wireframe sketch of a distributed cloud database system',
-    ],
-  },
 ];
 
+export const NOTEBOOK_FORMAT_RULES = `
+
+Writing style for books, notebooks, and publishing (MANDATORY for every answer):
+- Write in proper, clear, natural human language that any reader can easily understand and copy directly into a book, handwritten notebook, report, or online article.
+- Never write in robotic shorthand, computer-like notation, raw JSON/XML/HTML markup, or unnecessary technical jargon. When a technical term is essential, explain it briefly in plain everyday words.
+- Do NOT wrap ordinary words, numbers, dates, names, or math equations in inline code backticks. Use fenced code blocks ONLY when the user explicitly asks for programming code, terminal commands, or software syntax.
+- Use smooth, well-formed sentences and short readable paragraphs with clean section headings. Use numbered steps or bullet points only where they make reading easier.
+- When the answer involves math, formulas, or calculations:
+  - Never use raw LaTeX commands or math delimiters (no $, $$, \\(, \\), \\[, \\], \\frac, \\sqrt, \\times, \\cdot, \\pm, \\leq, \\geq, \\neq, \\text, \\begin, \\end, or \\left/\\right).
+  - Write everyday readable symbols directly: - (minus), = (equals), fractions like a / b or (a + b) / (c - d), × (multiply), ÷ (divide), x², x³, x^n, √x, √(b² - 4ac), ≤, ≥, ≠, ≈, ±, →, α, β, θ, π, λ, Δ.
+  - Show every derivation line by line, with ONLY ONE step per line and a short plain-English note explaining each move (e.g., "Subtract 4 from both sides", "Divide both sides by 2", "Substitute x = 3").
+  - Separate distinct ideas with blank lines and finish solved problems with: **Final Answer:** ...`;
+
 export function getModeConfig(mode?: string): AssistantModeConfig {
-  return (
-    ASSISTANT_MODES.find((m) => m.id === mode) ?? ASSISTANT_MODES[0]
-  );
+  const base = ASSISTANT_MODES.find((m) => m.id === mode) ?? ASSISTANT_MODES[0];
+  return {
+    ...base,
+    systemPrompt: `${base.systemPrompt}${NOTEBOOK_FORMAT_RULES}`,
+  };
 }

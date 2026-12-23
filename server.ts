@@ -14,9 +14,11 @@ import {
   getMessagesForConversation,
   getOrCreateUser,
   getPreferencesForUser,
+  getStudyStatsForUser,
   listConversationsForUser,
   listProjectsForUser,
   updateConversationForUser,
+  updateDisplayNameForUser,
   upsertPreferencesForUser,
 } from './src/db/repository.ts';
 import {
@@ -72,7 +74,7 @@ const chatSchema = z.object({
   conversationId: z.number().int().positive().optional().nullable(),
   projectId: z.number().int().positive().optional().nullable(),
   mode: z
-    .enum(['general', 'assignment', 'project', 'research', 'coding', 'pdf', 'image'])
+    .enum(['general', 'assignment', 'project', 'research', 'coding', 'pdf'])
     .default('general'),
   prompt: z.string().trim().min(1).max(16000),
   attachment: attachmentSchema.optional().nullable(),
@@ -87,7 +89,7 @@ const projectSchema = z.object({
   name: z.string().trim().min(1).max(80),
   description: z.string().trim().max(400).optional(),
   mode: z
-    .enum(['general', 'assignment', 'project', 'research', 'coding', 'pdf', 'image'])
+    .enum(['general', 'assignment', 'project', 'research', 'coding', 'pdf'])
     .optional(),
 });
 
@@ -97,11 +99,6 @@ const preferencesSchema = z.object({
   openrouterModelA: z.string().max(160).optional().nullable(),
   openrouterModelB: z.string().max(160).optional().nullable(),
   managerPreference: z.enum(['auto', 'gemini', 'groq']).optional(),
-});
-
-const imageSchema = z.object({
-  prompt: z.string().trim().min(3).max(1000),
-  conversationId: z.number().int().positive().optional().nullable(),
 });
 
 // Public metadata endpoint (exposes zero secrets — only booleans and public model IDs)
@@ -140,10 +137,6 @@ app.get('/api/models', async (_req, res) => {
           defaultModelB: defaultOrB,
           models: openrouterModels,
         },
-        image: {
-          configured: Boolean(process.env['HF_TOKEN']?.trim()),
-          service: 'Hugging Face Free Inference API',
-        },
       },
     });
   } catch (error) {
@@ -177,6 +170,83 @@ app.get('/api/me', requireAuth, async (req: AuthRequest, res) => {
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unable to load account.';
+    res.status(500).json({ error: message });
+  }
+});
+
+// Fast single-round-trip bootstrap for signed-in users
+app.get('/api/workspace', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = await getOrCreateUser(
+      req.user!.uid,
+      req.user!.email ?? '',
+      req.user!.name ?? null,
+    );
+    const [prefs, convs, projs, stats] = await Promise.all([
+      getPreferencesForUser(user.id),
+      listConversationsForUser(user.id),
+      listProjectsForUser(user.id),
+      getStudyStatsForUser(user.id),
+    ]);
+    res.json({
+      user: {
+        id: user.id,
+        email: user.email,
+        displayName: user.displayName,
+      },
+      preferences: prefs ?? {
+        geminiModel: null,
+        groqModel: null,
+        openrouterModelA: null,
+        openrouterModelB: null,
+        managerPreference: 'auto',
+      },
+      conversations: convs,
+      projects: projs,
+      stats,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unable to load workspace.';
+    res.status(500).json({ error: message });
+  }
+});
+
+const profileSchema = z.object({
+  displayName: z
+    .string()
+    .trim()
+    .min(1, 'Please enter a name.')
+    .max(60, 'Name must be 60 characters or fewer.'),
+});
+
+app.put('/api/me/profile', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const parsed = profileSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? 'Invalid name.',
+      });
+      return;
+    }
+    const user = await getOrCreateUser(
+      req.user!.uid,
+      req.user!.email ?? '',
+      req.user!.name ?? null,
+    );
+    const updated = await updateDisplayNameForUser(user.id, parsed.data.displayName);
+    if (!updated) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    res.json({
+      user: {
+        id: updated.id,
+        email: updated.email,
+        displayName: updated.displayName,
+      },
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to update name.';
     res.status(500).json({ error: message });
   }
 });
@@ -288,7 +358,7 @@ app.patch('/api/conversations/:id', requireAuth, async (req: AuthRequest, res) =
       title: z.string().trim().min(1).max(120).optional(),
       projectId: z.number().int().positive().nullable().optional(),
       mode: z
-        .enum(['general', 'assignment', 'project', 'research', 'coding', 'pdf', 'image'])
+        .enum(['general', 'assignment', 'project', 'research', 'coding', 'pdf'])
         .optional(),
     });
     const parsed = patchSchema.safeParse(req.body);
@@ -355,18 +425,26 @@ app.post('/api/chat', requireAuth, async (req: AuthRequest, res) => {
       req.user!.email ?? '',
       req.user!.name ?? null,
     );
-    const prefs = await getPreferencesForUser(user.id);
     const data = parsed.data;
 
-    let conversation = data.conversationId
-      ? await getConversationForUser(user.id, data.conversationId)
-      : null;
+    const [prefs, existingConv, extractedText] = await Promise.all([
+      getPreferencesForUser(user.id),
+      data.conversationId
+        ? getConversationForUser(user.id, data.conversationId)
+        : Promise.resolve(null),
+      data.attachment
+        ? extractAttachmentText(data.attachment.mimeType, data.attachment.base64)
+        : Promise.resolve(undefined),
+    ]);
+
+    let conversation = existingConv;
 
     if (data.conversationId && !conversation) {
       res.status(404).json({ error: 'Conversation not found.' });
       return;
     }
 
+    let existingMessages: Awaited<ReturnType<typeof getMessagesForConversation>> = [];
     if (!conversation) {
       const title =
         data.prompt.length > 56
@@ -377,48 +455,45 @@ app.post('/api/chat', requireAuth, async (req: AuthRequest, res) => {
         mode: data.mode,
         projectId: data.projectId ?? null,
       });
+    } else {
+      existingMessages = (await getMessagesForConversation(user.id, conversation.id)) ?? [];
     }
 
-    const existingMessages = (await getMessagesForConversation(user.id, conversation.id)) ?? [];
-    const history = existingMessages.slice(-8).map((m) => ({
+    const history = (existingMessages ?? []).slice(-6).map((m) => ({
       role: m.role as 'user' | 'assistant',
       content: m.content,
     }));
 
-    let attachment: AttachmentPayload | null = null;
-    if (data.attachment) {
-      const extractedText = await extractAttachmentText(
-        data.attachment.mimeType,
-        data.attachment.base64,
-      );
-      attachment = {
-        ...data.attachment,
-        extractedText,
-      };
-    }
-
-    const userMessage = await addMessage({
-      conversationId: conversation.id,
-      userId: user.id,
-      role: 'user',
-      content: data.prompt,
-      attachmentName: attachment?.name ?? null,
-      attachmentType: attachment?.mimeType ?? null,
-      attachmentSize: attachment?.size ?? null,
-    });
+    const attachment: AttachmentPayload | null = data.attachment
+      ? {
+          ...data.attachment,
+          extractedText,
+        }
+      : null;
 
     const modeConfig = getModeConfig(data.mode);
-    const { contributions, synthesis } = await runMultiAiPipeline({
-      prompt: data.prompt,
-      systemInstruction: modeConfig.systemPrompt,
-      history,
-      attachment,
-      geminiModel: data.geminiModel ?? prefs?.geminiModel,
-      groqModel: data.groqModel ?? prefs?.groqModel,
-      openrouterModelA: data.openrouterModelA ?? prefs?.openrouterModelA,
-      openrouterModelB: data.openrouterModelB ?? prefs?.openrouterModelB,
-      managerPreference: data.managerPreference ?? prefs?.managerPreference ?? 'auto',
-    });
+    const [userMessage, { contributions, synthesis }] = await Promise.all([
+      addMessage({
+        conversationId: conversation.id,
+        userId: user.id,
+        role: 'user',
+        content: data.prompt,
+        attachmentName: attachment?.name ?? null,
+        attachmentType: attachment?.mimeType ?? null,
+        attachmentSize: attachment?.size ?? null,
+      }),
+      runMultiAiPipeline({
+        prompt: data.prompt,
+        systemInstruction: modeConfig.systemPrompt,
+        history,
+        attachment,
+        geminiModel: data.geminiModel ?? prefs?.geminiModel,
+        groqModel: data.groqModel ?? prefs?.groqModel,
+        openrouterModelA: data.openrouterModelA ?? prefs?.openrouterModelA,
+        openrouterModelB: data.openrouterModelB ?? prefs?.openrouterModelB,
+        managerPreference: data.managerPreference ?? prefs?.managerPreference ?? 'auto',
+      }),
+    ]);
 
     const assistantMessage = await addMessage({
       conversationId: conversation.id,
@@ -452,104 +527,6 @@ app.post('/api/chat', requireAuth, async (req: AuthRequest, res) => {
     console.error('Multi-AI chat error:', error);
     const message = error instanceof Error ? error.message : 'Unable to process request.';
     res.status(500).json({ error: message });
-  }
-});
-
-// Free-tier Hugging Face image generation proxy (never activates paid billing)
-app.post('/api/image/generate', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const parsed = imageSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Enter an image description between 3 and 1,000 characters.' });
-      return;
-    }
-
-    const hfToken = process.env['HF_TOKEN']?.trim();
-    if (!hfToken) {
-      res.status(503).json({
-        error:
-          'No free image generation key (HF_TOKEN) is configured on the server yet. NEXORA AI does not activate paid image APIs automatically. Add a free Hugging Face token in environment variables to enable Image Studio.',
-      });
-      return;
-    }
-
-    const rate = checkRateLimit(`${req.user!.uid}:img`);
-    if (!rate.allowed) {
-      res.status(429).json({ error: rate.message });
-      return;
-    }
-
-    const model = process.env['HF_IMAGE_MODEL']?.trim() || 'black-forest-labs/FLUX.1-schnell';
-    if (!/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(model)) {
-      res.status(400).json({ error: 'Configured image model identifier is invalid.' });
-      return;
-    }
-    const targetUrl = `https://router.huggingface.co/hf-inference/models/${model}`;
-
-    const hfResp = await fetch(targetUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${hfToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ inputs: parsed.data.prompt }),
-    });
-
-    if (hfResp.status === 429) {
-      res.status(429).json({
-        error: 'Free Hugging Face image quota is temporarily exhausted. Please try again later.',
-      });
-      return;
-    }
-
-    if (!hfResp.ok) {
-      res.status(502).json({
-        error: `Free image service returned HTTP ${hfResp.status}. Please retry shortly.`,
-      });
-      return;
-    }
-
-    const contentType = hfResp.headers.get('content-type') || 'image/png';
-    if (!contentType.startsWith('image/')) {
-      res.status(502).json({ error: 'Image service did not return a valid image.' });
-      return;
-    }
-
-    const arrayBuf = await hfResp.arrayBuffer();
-    const base64 = Buffer.from(arrayBuf).toString('base64');
-    const dataUrl = `data:${contentType};base64,${base64}`;
-
-    const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? '', req.user!.name ?? null);
-    let conversation = parsed.data.conversationId
-      ? await getConversationForUser(user.id, parsed.data.conversationId)
-      : null;
-
-    if (!conversation) {
-      conversation = await createConversationForUser(user.id, {
-        title: parsed.data.prompt.slice(0, 52),
-        mode: 'image',
-      });
-    }
-
-    const userMessage = await addMessage({
-      conversationId: conversation.id,
-      userId: user.id,
-      role: 'user',
-      content: parsed.data.prompt,
-    });
-
-    const assistantMessage = await addMessage({
-      conversationId: conversation.id,
-      userId: user.id,
-      role: 'assistant',
-      content: `Generated image using free-tier model \`${model}\`.`,
-      generatedImage: dataUrl,
-    });
-
-    res.json({ conversation, userMessage, assistantMessage });
-  } catch (error) {
-    console.error('Image generation error:', error);
-    res.status(500).json({ error: 'Unable to generate image right now.' });
   }
 });
 
@@ -629,6 +606,8 @@ export class ErrorOverlay extends HTMLElement {}
 
   app.listen(port, '0.0.0.0', () => {
     console.log(`NEXORA AI server listening on http://0.0.0.0:${port}`);
+    // Pre-warm free model catalogs in the background so the first chat is fast
+    void Promise.allSettled([listGroqModels(), listFreeOpenRouterModels()]);
   });
 }
 

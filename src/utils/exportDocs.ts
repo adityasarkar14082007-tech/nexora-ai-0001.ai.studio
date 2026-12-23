@@ -31,6 +31,96 @@ function stripMarkdownSyntax(line: string): string {
     .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1 ($2)');
 }
 
+/**
+ * jsPDF's built-in Helvetica font only covers Latin-1 glyphs. Map non-Latin-1
+ * math and Greek symbols to clean, readable plain text so PDFs never show
+ * garbled characters.
+ */
+function toPdfSafeText(text: string): string {
+  const map: Record<string, string> = {
+    '√': 'sqrt',
+    '≤': '<=',
+    '≥': '>=',
+    '≠': '!=',
+    '≈': '~',
+    '≡': '=',
+    '∝': 'proportional to',
+    '∞': 'infinity',
+    '→': '->',
+    '←': '<-',
+    '↔': '<->',
+    '⇒': '=>',
+    '⇐': '<=',
+    '⇔': '<=>',
+    '∴': 'therefore',
+    '∵': 'because',
+    'Σ': 'Sigma',
+    'Π': 'Pi',
+    '∫': 'integral',
+    '∂': 'd',
+    '∇': 'grad',
+    '∈': 'in',
+    '∉': 'not in',
+    '⊂': 'subset of',
+    '⊆': 'subset or equal to',
+    '∪': 'union',
+    '∩': 'intersection',
+    '∅': 'empty set',
+    '∀': 'for all',
+    '∃': 'there exists',
+    'α': 'alpha',
+    'β': 'beta',
+    'γ': 'gamma',
+    'Γ': 'Gamma',
+    'δ': 'delta',
+    'Δ': 'Delta',
+    'ε': 'epsilon',
+    'θ': 'theta',
+    'Θ': 'Theta',
+    'λ': 'lambda',
+    'Λ': 'Lambda',
+    'μ': 'mu',
+    'π': 'pi',
+    'ρ': 'rho',
+    'σ': 'sigma',
+    'τ': 'tau',
+    'φ': 'phi',
+    'ω': 'omega',
+    'Ω': 'Omega',
+    '⁰': '^0',
+    '¹': '^1',
+    '⁴': '^4',
+    '⁵': '^5',
+    '⁶': '^6',
+    '⁷': '^7',
+    '⁸': '^8',
+    '⁹': '^9',
+    '⁺': '^+',
+    '⁻': '^-',
+    'ⁿ': '^n',
+    '₀': '0',
+    '₁': '1',
+    '₂': '2',
+    '₃': '3',
+    '₄': '4',
+    '₅': '5',
+    '₆': '6',
+    '₇': '7',
+    '₈': '8',
+    '₉': '9',
+    '∓': '-/+',
+    '–': '-',
+    '—': '-',
+    '“': '"',
+    '”': '"',
+    '‘': "'",
+    '’': "'",
+    '…': '...',
+    '•': '-',
+  };
+  return text.replace(/[^\x00-\xFF]/g, (ch) => map[ch] ?? ch);
+}
+
 export function downloadMarkdown(title: string, content: string, message?: ChatMessage) {
   const parts: string[] = [`# ${title}\n`, content];
 
@@ -77,12 +167,12 @@ export function exportAnswerToPdf(title: string, content: string, message?: Chat
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
   doc.setTextColor(80, 80, 80);
-  doc.text('NEXORA AI — Synthesized Answer', margin, y);
+  doc.text('NEXORA AI - Synthesized Answer', margin, y);
   y += 20;
 
   doc.setFontSize(16);
   doc.setTextColor(17, 17, 17);
-  const titleLines = doc.splitTextToSize(title, maxWidth) as string[];
+  const titleLines = doc.splitTextToSize(toPdfSafeText(title), maxWidth) as string[];
   for (const line of titleLines) {
     ensureSpace(22);
     doc.text(line, margin, y);
@@ -110,7 +200,7 @@ export function exportAnswerToPdf(title: string, content: string, message?: Chat
       ensureSpace(20);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(11.5);
-      const wrapped = doc.splitTextToSize(stripMarkdownSyntax(line.slice(4)), maxWidth) as string[];
+      const wrapped = doc.splitTextToSize(toPdfSafeText(stripMarkdownSyntax(line.slice(4))), maxWidth) as string[];
       for (const w of wrapped) {
         ensureSpace(16);
         doc.text(w, margin, y);
@@ -127,7 +217,7 @@ export function exportAnswerToPdf(title: string, content: string, message?: Chat
       ensureSpace(22);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(12.5);
-      const wrapped = doc.splitTextToSize(stripMarkdownSyntax(text), maxWidth) as string[];
+      const wrapped = doc.splitTextToSize(toPdfSafeText(stripMarkdownSyntax(text)), maxWidth) as string[];
       for (const w of wrapped) {
         ensureSpace(18);
         doc.text(w, margin, y);
@@ -138,7 +228,7 @@ export function exportAnswerToPdf(title: string, content: string, message?: Chat
       continue;
     }
 
-    const clean = stripMarkdownSyntax(line.replace(/^```.*$/, ''));
+    const clean = toPdfSafeText(stripMarkdownSyntax(line.replace(/^```.*$/, '')));
     const wrapped = doc.splitTextToSize(clean, maxWidth) as string[];
     for (const w of wrapped) {
       ensureSpace(15);
@@ -165,7 +255,7 @@ export function exportAnswerToPdf(title: string, content: string, message?: Chat
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(9.5);
       for (const item of items) {
-        const wrapped = doc.splitTextToSize(`• ${item}`, maxWidth) as string[];
+        const wrapped = doc.splitTextToSize(toPdfSafeText(`• ${item}`), maxWidth) as string[];
         for (const w of wrapped) {
           ensureSpace(14);
           doc.text(w, margin, y);
