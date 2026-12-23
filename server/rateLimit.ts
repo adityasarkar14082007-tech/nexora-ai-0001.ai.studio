@@ -19,6 +19,14 @@ export function checkRateLimit(userKey: string): {
   const limitHour = Math.max(4, Number(process.env['RATE_LIMIT_PER_HOUR'] || 20));
   const now = Date.now();
 
+  if (buckets.size > 500) {
+    for (const [key, entry] of buckets) {
+      if (entry.hourTimestamps.every((t) => now - t >= ONE_HOUR)) {
+        buckets.delete(key);
+      }
+    }
+  }
+
   let bucket = buckets.get(userKey);
   if (!bucket) {
     bucket = { minuteTimestamps: [], hourTimestamps: [] };

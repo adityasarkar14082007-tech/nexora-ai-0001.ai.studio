@@ -1,6 +1,6 @@
 {
   "name": "NEXORA AI",
-  "description": "Multi-AI workspace that queries four independent models, compares their answers, and synthesizes one refined response for students and professionals.",
+  "description": "Focused, structured AI workspace powered by Google Gemini for students and working professionals.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

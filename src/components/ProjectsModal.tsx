@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FolderPlus, Trash2, X } from 'lucide-react';
 import type { AssistantMode, AssistantModeId, Project } from '../types.ts';
 
@@ -29,6 +29,15 @@ export function ProjectsModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -48,12 +57,17 @@ export function ProjectsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="projects-dialog-title"
-        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-line bg-elevated"
+        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-line bg-elevated"
       >
         <div className="flex items-center justify-between border-b border-line px-5 py-4">
           <div>
@@ -118,7 +132,11 @@ export function ProjectsModal({
                 {submitting ? 'Saving…' : 'Save project'}
               </button>
             </div>
-            {error && <p className="text-xs text-ink-muted">{error}</p>}
+            {error && (
+              <p role="alert" className="text-xs text-danger">
+                {error}
+              </p>
+            )}
           </form>
 
           <div>

@@ -100,10 +100,6 @@ export async function upsertPreferencesForUser(
   userId: number,
   prefs: {
     geminiModel?: string | null;
-    groqModel?: string | null;
-    openrouterModelA?: string | null;
-    openrouterModelB?: string | null;
-    managerPreference?: string;
   },
 ) {
   try {
@@ -112,19 +108,11 @@ export async function upsertPreferencesForUser(
       .values({
         userId,
         geminiModel: prefs.geminiModel ?? null,
-        groqModel: prefs.groqModel ?? null,
-        openrouterModelA: prefs.openrouterModelA ?? null,
-        openrouterModelB: prefs.openrouterModelB ?? null,
-        managerPreference: prefs.managerPreference ?? 'auto',
       })
       .onConflictDoUpdate({
         target: userPreferences.userId,
         set: {
           geminiModel: prefs.geminiModel ?? null,
-          groqModel: prefs.groqModel ?? null,
-          openrouterModelA: prefs.openrouterModelA ?? null,
-          openrouterModelB: prefs.openrouterModelB ?? null,
-          managerPreference: prefs.managerPreference ?? 'auto',
           updatedAt: new Date(),
         },
       })

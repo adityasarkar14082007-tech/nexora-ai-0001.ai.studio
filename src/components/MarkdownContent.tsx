@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Check, Copy } from 'lucide-react';
+import { HighlightedCode } from '../utils/highlight.tsx';
 
 function isSafeHref(href?: string): boolean {
   if (!href) return false;
@@ -48,13 +49,15 @@ function CodeBlock({ className, children }: { className?: string; children?: Rea
         </button>
       </div>
       <pre className="!my-0 !rounded-none !border-0 !bg-transparent p-3.5 overflow-x-auto">
-        <code className={className}>{codeText}</code>
+        <code className={className}>
+          <HighlightedCode code={codeText} language={language} />
+        </code>
       </pre>
     </div>
   );
 }
 
-export function MarkdownContent({ content }: { content: string }) {
+export const MarkdownContent = memo(function MarkdownContent({ content }: { content: string }) {
   return (
     <div className="nexora-prose break-words">
       <ReactMarkdown
@@ -85,4 +88,4 @@ export function MarkdownContent({ content }: { content: string }) {
       </ReactMarkdown>
     </div>
   );
-}
+});

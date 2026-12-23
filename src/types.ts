@@ -1,4 +1,4 @@
-export type ProviderName = 'gemini' | 'groq' | 'openrouter';
+export type ProviderName = 'gemini';
 
 export type AssistantModeId =
   | 'general'
@@ -20,54 +20,32 @@ export interface AssistantMode {
 export interface ModelOption {
   id: string;
   label: string;
+  description?: string;
   provider: ProviderName;
   isFree: boolean;
-  contextLength?: number;
+  badge?: string;
+}
+
+export interface PaidTierModelInfo {
+  id: string;
+  label: string;
+  note: string;
 }
 
 export interface ModelsCatalog {
   modes: AssistantMode[];
-  providers: {
-    gemini: {
-      configured: boolean;
-      defaultModel: string;
-      models: ModelOption[];
-    };
-    groq: {
-      configured: boolean;
-      defaultModel: string;
-      models: ModelOption[];
-    };
-    openrouter: {
-      configured: boolean;
-      defaultModelA: string;
-      defaultModelB: string;
-      models: ModelOption[];
-    };
+  gemini: {
+    configured: boolean;
+    defaultModel: string;
+    models: ModelOption[];
+    paidTierInfo?: PaidTierModelInfo[];
   };
 }
 
-export interface ModelContribution {
-  slotId: string;
-  provider: ProviderName;
-  label: string;
-  modelId: string;
-  status: 'ok' | 'error' | 'rate_limited' | 'unconfigured' | 'timeout';
-  text?: string;
-  error?: string;
-  latencyMs: number;
+export interface AnswerMeta {
+  managerProvider?: string;
+  managerModel?: string;
   sources?: string[];
-}
-
-export interface SynthesisMeta {
-  managerProvider: 'gemini' | 'groq' | 'none';
-  managerModel: string;
-  disagreements: string[];
-  uncertainties: string[];
-  unsupportedClaims: string[];
-  sources: string[];
-  succeededCount: number;
-  totalCount: number;
   note?: string;
 }
 
@@ -79,8 +57,7 @@ export interface ChatMessage {
   attachmentName?: string | null;
   attachmentType?: string | null;
   attachmentSize?: number | null;
-  modelContributions?: ModelContribution[] | null;
-  synthesisMeta?: SynthesisMeta | null;
+  synthesisMeta?: AnswerMeta | null;
   createdAt: string;
 }
 
@@ -104,10 +81,6 @@ export interface Project {
 
 export interface UserPreferences {
   geminiModel: string | null;
-  groqModel: string | null;
-  openrouterModelA: string | null;
-  openrouterModelB: string | null;
-  managerPreference: 'auto' | 'gemini' | 'groq';
 }
 
 export interface PendingAttachment {
@@ -117,10 +90,43 @@ export interface PendingAttachment {
   size: number;
 }
 
-export type ThemeId = 'paper' | 'midnight' | 'matcha' | 'dusk';
+export type ThemeId = 'paper' | 'midnight' | 'system' | 'matcha' | 'dusk';
 
 export interface StudyStats {
   streakDays: number;
   questionsThisWeek: number;
   totalQuestions: number;
+}
+
+export type ToolId =
+  | 'summarizer'
+  | 'grammar'
+  | 'email'
+  | 'translator'
+  | 'simplifier'
+  | 'notes'
+  | 'quiz'
+  | 'resume';
+
+export interface ToolFieldConfig {
+  key: string;
+  label: string;
+  type: 'textarea' | 'text' | 'select';
+  placeholder?: string;
+  required?: boolean;
+  options?: Array<{ value: string; label: string }>;
+  defaultValue?: string;
+  rows?: number;
+}
+
+export interface ToolDefinition {
+  id: ToolId;
+  index: string;
+  name: string;
+  shortDesc: string;
+  category: 'Writing' | 'Study' | 'Career';
+  preferredModel: string;
+  submitLabel: string;
+  outputTitle: string;
+  fields: ToolFieldConfig[];
 }

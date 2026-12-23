@@ -23,21 +23,38 @@ import {
 } from './src/db/repository.ts';
 import {
   GEMINI_MODELS,
+  PAID_TIER_MODELS_INFO,
+  getGeminiClient,
   isGeminiConfigured,
-  resolveGeminiModel,
+  resolveGeminiSelection,
 } from './server/providers/gemini.ts';
-import {
-  isGroqConfigured,
-  listGroqModels,
-  resolveGroqModel,
-} from './server/providers/groq.ts';
-import {
-  isOpenRouterConfigured,
-  listFreeOpenRouterModels,
-  resolveTwoFreeOpenRouterModels,
-} from './server/providers/openrouter.ts';
 import { ASSISTANT_MODES, getModeConfig } from './server/modes.ts';
-import { runMultiAiPipeline } from './server/answerManager.ts';
+import { AI_TOOLS, buildToolPrompt, getToolDefinition, toolRunSchema } from './server/tools.ts';
+import {
+  buildStudyPrompt,
+  safeParseJson,
+  studyFlashcardsSchema,
+  studyMcqSchema,
+  studyRunSchema,
+  type StudyFlashcardItem,
+  type StudyMcqItem,
+} from './server/study.ts';
+import {
+  buildDocChatPrompt,
+  docChatSchema,
+  extractCitedPages,
+} from './server/docs.ts';
+import {
+  buildCareerStreamPrompt,
+  buildMockInterviewPrompt,
+  careerMatchSchema,
+  careerMockSchema,
+  careerRunSchema,
+  type ResumeMatchResult,
+} from './server/career.ts';
+import { buildCodingPrompt, codingRunSchema } from './server/coding.ts';
+import { getLanguageInstruction } from './server/languages.ts';
+import { runGeminiAssistant } from './server/answerManager.ts';
 import { checkRateLimit } from './server/rateLimit.ts';
 import { extractAttachmentText } from './server/pdfExtract.ts';
 import type { AttachmentPayload } from './server/providers/types.ts';
@@ -50,6 +67,7 @@ app.use(express.json({ limit: '15mb' }));
 
 const ALLOWED_ATTACHMENT_TYPES = new Set([
   'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'text/plain',
   'text/markdown',
   'text/csv',
@@ -79,10 +97,7 @@ const chatSchema = z.object({
   prompt: z.string().trim().min(1).max(16000),
   attachment: attachmentSchema.optional().nullable(),
   geminiModel: z.string().max(120).optional().nullable(),
-  groqModel: z.string().max(120).optional().nullable(),
-  openrouterModelA: z.string().max(160).optional().nullable(),
-  openrouterModelB: z.string().max(160).optional().nullable(),
-  managerPreference: z.enum(['auto', 'gemini', 'groq']).optional(),
+  responseLanguage: z.string().max(40).optional().nullable(),
 });
 
 const projectSchema = z.object({
@@ -95,54 +110,26 @@ const projectSchema = z.object({
 
 const preferencesSchema = z.object({
   geminiModel: z.string().max(120).optional().nullable(),
-  groqModel: z.string().max(120).optional().nullable(),
-  openrouterModelA: z.string().max(160).optional().nullable(),
-  openrouterModelB: z.string().max(160).optional().nullable(),
-  managerPreference: z.enum(['auto', 'gemini', 'groq']).optional(),
 });
 
-// Public metadata endpoint (exposes zero secrets — only booleans and public model IDs)
-app.get('/api/models', async (_req, res) => {
-  try {
-    const [groqModels, openrouterModels] = await Promise.all([
-      listGroqModels(),
-      listFreeOpenRouterModels(),
-    ]);
-    const defaultGroq = await resolveGroqModel();
-    const [defaultOrA, defaultOrB] = await resolveTwoFreeOpenRouterModels();
-
-    res.json({
-      modes: ASSISTANT_MODES.map(({ id, label, shortLabel, description, placeholder, starterPrompts }) => ({
-        id,
-        label,
-        shortLabel,
-        description,
-        placeholder,
-        starterPrompts,
-      })),
-      providers: {
-        gemini: {
-          configured: isGeminiConfigured(),
-          defaultModel: resolveGeminiModel(),
-          models: GEMINI_MODELS,
-        },
-        groq: {
-          configured: isGroqConfigured(),
-          defaultModel: defaultGroq,
-          models: groqModels,
-        },
-        openrouter: {
-          configured: isOpenRouterConfigured(),
-          defaultModelA: defaultOrA,
-          defaultModelB: defaultOrB,
-          models: openrouterModels,
-        },
-      },
-    });
-  } catch (error) {
-    console.error('Failed to load model catalog:', error);
-    res.status(500).json({ error: 'Failed to load model availability.' });
-  }
+// Public metadata endpoint (exposes zero secrets — only booleans and public Gemini model IDs)
+app.get('/api/models', (_req, res) => {
+  res.json({
+    modes: ASSISTANT_MODES.map(({ id, label, shortLabel, description, placeholder, starterPrompts }) => ({
+      id,
+      label,
+      shortLabel,
+      description,
+      placeholder,
+      starterPrompts,
+    })),
+    gemini: {
+      configured: isGeminiConfigured(),
+      defaultModel: resolveGeminiSelection(),
+      models: GEMINI_MODELS,
+      paidTierInfo: PAID_TIER_MODELS_INFO,
+    },
+  });
 });
 
 // Sync authenticated user profile & preferences
@@ -160,12 +147,8 @@ app.get('/api/me', requireAuth, async (req: AuthRequest, res) => {
         email: user.email,
         displayName: user.displayName,
       },
-      preferences: prefs ?? {
-        geminiModel: null,
-        groqModel: null,
-        openrouterModelA: null,
-        openrouterModelB: null,
-        managerPreference: 'auto',
+      preferences: {
+        geminiModel: prefs?.geminiModel ?? null,
       },
     });
   } catch (error) {
@@ -194,12 +177,8 @@ app.get('/api/workspace', requireAuth, async (req: AuthRequest, res) => {
         email: user.email,
         displayName: user.displayName,
       },
-      preferences: prefs ?? {
-        geminiModel: null,
-        groqModel: null,
-        openrouterModelA: null,
-        openrouterModelB: null,
-        managerPreference: 'auto',
+      preferences: {
+        geminiModel: prefs?.geminiModel ?? null,
       },
       conversations: convs,
       projects: projs,
@@ -260,7 +239,11 @@ app.put('/api/preferences', requireAuth, async (req: AuthRequest, res) => {
     }
     const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? '', req.user!.name ?? null);
     const updated = await upsertPreferencesForUser(user.id, parsed.data);
-    res.json({ preferences: updated });
+    res.json({
+      preferences: {
+        geminiModel: updated?.geminiModel ?? null,
+      },
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to save preferences.';
     res.status(500).json({ error: message });
@@ -399,7 +382,7 @@ app.delete('/api/conversations/:id', requireAuth, async (req: AuthRequest, res) 
   }
 });
 
-// Core Multi-AI Answer System endpoint
+// Core Google Gemini chat endpoint
 app.post('/api/chat', requireAuth, async (req: AuthRequest, res) => {
   try {
     const parsed = chatSchema.safeParse(req.body);
@@ -432,7 +415,7 @@ app.post('/api/chat', requireAuth, async (req: AuthRequest, res) => {
       data.conversationId
         ? getConversationForUser(user.id, data.conversationId)
         : Promise.resolve(null),
-      data.attachment
+      data.attachment && data.attachment.mimeType !== 'application/pdf'
         ? extractAttachmentText(data.attachment.mimeType, data.attachment.base64)
         : Promise.resolve(undefined),
     ]);
@@ -472,7 +455,7 @@ app.post('/api/chat', requireAuth, async (req: AuthRequest, res) => {
       : null;
 
     const modeConfig = getModeConfig(data.mode);
-    const [userMessage, { contributions, synthesis }] = await Promise.all([
+    const [userMessage, geminiResult] = await Promise.all([
       addMessage({
         conversationId: conversation.id,
         userId: user.id,
@@ -482,35 +465,45 @@ app.post('/api/chat', requireAuth, async (req: AuthRequest, res) => {
         attachmentType: attachment?.mimeType ?? null,
         attachmentSize: attachment?.size ?? null,
       }),
-      runMultiAiPipeline({
+      runGeminiAssistant({
         prompt: data.prompt,
-        systemInstruction: modeConfig.systemPrompt,
+        mode: data.mode,
+        systemInstruction: `${modeConfig.systemPrompt}${getLanguageInstruction(data.responseLanguage)}`,
         history,
         attachment,
         geminiModel: data.geminiModel ?? prefs?.geminiModel,
-        groqModel: data.groqModel ?? prefs?.groqModel,
-        openrouterModelA: data.openrouterModelA ?? prefs?.openrouterModelA,
-        openrouterModelB: data.openrouterModelB ?? prefs?.openrouterModelB,
-        managerPreference: data.managerPreference ?? prefs?.managerPreference ?? 'auto',
       }),
     ]);
+
+    if (geminiResult.status !== 'ok') {
+      const status =
+        geminiResult.status === 'rate_limited'
+          ? 429
+          : geminiResult.status === 'unconfigured'
+            ? 503
+            : geminiResult.status === 'timeout'
+              ? 504
+              : 502;
+      res.status(status).json({ error: geminiResult.finalAnswer });
+      return;
+    }
 
     const assistantMessage = await addMessage({
       conversationId: conversation.id,
       userId: user.id,
       role: 'assistant',
-      content: synthesis.finalAnswer,
-      modelContributions: contributions,
+      content: geminiResult.finalAnswer,
+      modelContributions: [geminiResult.response],
       synthesisMeta: {
-        managerProvider: synthesis.managerProvider,
-        managerModel: synthesis.managerModel,
-        disagreements: synthesis.disagreements,
-        uncertainties: synthesis.uncertainties,
-        unsupportedClaims: synthesis.unsupportedClaims,
-        sources: synthesis.sources,
-        succeededCount: synthesis.succeededCount,
-        totalCount: synthesis.totalCount,
-        note: synthesis.note,
+        managerProvider: 'gemini',
+        managerModel: geminiResult.modelId,
+        disagreements: [],
+        uncertainties: [],
+        unsupportedClaims: [],
+        sources: geminiResult.sources,
+        succeededCount: 1,
+        totalCount: 1,
+        note: geminiResult.routeReason,
       },
     });
 
@@ -524,11 +517,1028 @@ app.post('/api/chat', requireAuth, async (req: AuthRequest, res) => {
       },
     });
   } catch (error) {
-    console.error('Multi-AI chat error:', error);
+    console.error('Gemini chat error:', error);
     const message = error instanceof Error ? error.message : 'Unable to process request.';
     res.status(500).json({ error: message });
   }
 });
+
+// Real-time Server-Sent Events streaming endpoint for instant word-by-word replies
+app.post('/api/chat/stream', requireAuth, async (req: AuthRequest, res) => {
+  const parsed = chatSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: parsed.error.issues[0]?.message ?? 'Invalid request payload.',
+    });
+    return;
+  }
+
+  const rate = checkRateLimit(req.user!.uid);
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfterSec ?? 60));
+    res.status(429).json({
+      error: rate.message,
+      retryAfterSec: rate.retryAfterSec,
+    });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  let clientClosed = false;
+  const abortController = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+      abortController.abort();
+    }
+  });
+
+  const sendEvent = (event: string, data: unknown) => {
+    if (clientClosed || res.writableEnded) return;
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  try {
+    const user = await getOrCreateUser(
+      req.user!.uid,
+      req.user!.email ?? '',
+      req.user!.name ?? null,
+    );
+    const data = parsed.data;
+
+    const [prefs, existingConv, extractedText] = await Promise.all([
+      getPreferencesForUser(user.id),
+      data.conversationId
+        ? getConversationForUser(user.id, data.conversationId)
+        : Promise.resolve(null),
+      data.attachment && data.attachment.mimeType !== 'application/pdf'
+        ? extractAttachmentText(data.attachment.mimeType, data.attachment.base64)
+        : Promise.resolve(undefined),
+    ]);
+
+    let conversation = existingConv;
+    if (data.conversationId && !conversation) {
+      sendEvent('error', { error: 'Conversation not found.' });
+      res.end();
+      return;
+    }
+
+    let existingMessages: Awaited<ReturnType<typeof getMessagesForConversation>> = [];
+    if (!conversation) {
+      const title =
+        data.prompt.length > 56
+          ? `${data.prompt.slice(0, 56).trim()}…`
+          : data.prompt;
+      conversation = await createConversationForUser(user.id, {
+        title,
+        mode: data.mode,
+        projectId: data.projectId ?? null,
+      });
+    } else {
+      existingMessages = (await getMessagesForConversation(user.id, conversation.id)) ?? [];
+    }
+
+    const history = (existingMessages ?? []).slice(-6).map((m) => ({
+      role: m.role as 'user' | 'assistant',
+      content: m.content,
+    }));
+
+    const attachment: AttachmentPayload | null = data.attachment
+      ? {
+          ...data.attachment,
+          extractedText,
+        }
+      : null;
+
+    const modeConfig = getModeConfig(data.mode);
+    const [userMessage, geminiResult] = await Promise.all([
+      addMessage({
+        conversationId: conversation.id,
+        userId: user.id,
+        role: 'user',
+        content: data.prompt,
+        attachmentName: attachment?.name ?? null,
+        attachmentType: attachment?.mimeType ?? null,
+        attachmentSize: attachment?.size ?? null,
+      }),
+      runGeminiAssistant({
+        prompt: data.prompt,
+        mode: data.mode,
+        systemInstruction: `${modeConfig.systemPrompt}${getLanguageInstruction(data.responseLanguage)}`,
+        history,
+        attachment,
+        geminiModel: data.geminiModel ?? prefs?.geminiModel,
+        signal: abortController.signal,
+        onRoute: (route) => {
+          sendEvent('route', {
+            modelId: route.modelId,
+            label: route.label,
+            reason: route.reason,
+            useUrlContext: route.useUrlContext,
+          });
+        },
+        onDelta: (text) => {
+          sendEvent('delta', { text });
+        },
+        onResetStream: () => {
+          sendEvent('reset', {});
+        },
+      }),
+    ]);
+
+    if (clientClosed || abortController.signal.aborted) {
+      if (!res.writableEnded) res.end();
+      return;
+    }
+
+    if (geminiResult.status !== 'ok') {
+      sendEvent('error', { error: geminiResult.finalAnswer });
+      if (!res.writableEnded) res.end();
+      return;
+    }
+
+    const assistantMessage = await addMessage({
+      conversationId: conversation.id,
+      userId: user.id,
+      role: 'assistant',
+      content: geminiResult.finalAnswer,
+      modelContributions: [geminiResult.response],
+      synthesisMeta: {
+        managerProvider: 'gemini',
+        managerModel: geminiResult.modelId,
+        disagreements: [],
+        uncertainties: [],
+        unsupportedClaims: [],
+        sources: geminiResult.sources,
+        succeededCount: 1,
+        totalCount: 1,
+        note: geminiResult.routeReason,
+      },
+    });
+
+    sendEvent('done', {
+      conversation,
+      userMessage,
+      assistantMessage,
+      quota: {
+        remainingHour: rate.remainingHour,
+        limitHour: rate.limitHour,
+      },
+      routeLabel: geminiResult.routeLabel,
+      routeReason: geminiResult.routeReason,
+      latencyMs: geminiResult.latencyMs,
+    });
+    res.end();
+  } catch (error) {
+    console.error('Gemini stream error:', error);
+    const message = error instanceof Error ? error.message : 'Unable to process request.';
+    sendEvent('error', { error: message });
+    if (!res.writableEnded) res.end();
+  }
+});
+
+// Public metadata for Smart AI Tool Hub (no secrets)
+app.get('/api/tools', (_req, res) => {
+  res.json({ tools: AI_TOOLS });
+});
+
+// Fast live-streaming runner for dedicated Smart AI Tool Hub tools
+app.post('/api/tools/run', requireAuth, async (req: AuthRequest, res) => {
+  const parsed = toolRunSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid tool request.' });
+    return;
+  }
+
+  const tool = getToolDefinition(parsed.data.toolId);
+  if (!tool) {
+    res.status(404).json({ error: 'Tool not found.' });
+    return;
+  }
+
+  for (const field of tool.fields) {
+    if (field.required && !(parsed.data.inputs[field.key] ?? '').trim()) {
+      res.status(400).json({ error: `Please fill in "${field.label}".` });
+      return;
+    }
+  }
+
+  const rate = checkRateLimit(req.user!.uid);
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfterSec ?? 60));
+    res.status(429).json({
+      error: rate.message,
+      retryAfterSec: rate.retryAfterSec,
+    });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  let clientClosed = false;
+  const abortController = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+      abortController.abort();
+    }
+  });
+
+  const sendEvent = (event: string, data: unknown) => {
+    if (clientClosed || res.writableEnded) return;
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  try {
+    const built = buildToolPrompt(parsed.data.toolId, parsed.data.inputs);
+
+    const result = await runGeminiAssistant({
+      prompt: built.prompt,
+      mode: built.mode,
+      systemInstruction: built.systemInstruction,
+      history: [],
+      attachment: null,
+      geminiModel: built.preferredModel,
+      signal: abortController.signal,
+      onRoute: (route) => {
+        sendEvent('route', {
+          modelId: route.modelId,
+          label: route.label,
+          reason: route.reason,
+        });
+      },
+      onDelta: (text) => {
+        sendEvent('delta', { text });
+      },
+      onResetStream: () => {
+        sendEvent('reset', {});
+      },
+    });
+
+    sendEvent('done', {
+      content: result.finalAnswer,
+      modelLabel: result.routeLabel,
+      routeReason: result.routeReason,
+      latencyMs: result.latencyMs,
+      quota: {
+        remainingHour: rate.remainingHour,
+        limitHour: rate.limitHour,
+      },
+    });
+    res.end();
+  } catch (error) {
+    console.error('Tool run error:', error);
+    const message = error instanceof Error ? error.message : 'Unable to run tool.';
+    sendEvent('error', { error: message });
+    if (!res.writableEnded) res.end();
+  }
+});
+
+// Student Study Mode — streaming runner for Easy Explain, 2/5/10-Mark, Unit Notes, Code Tutor, Schedule, Exam Mode
+app.post('/api/study/run', requireAuth, async (req: AuthRequest, res) => {
+  const parsed = studyRunSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid study mode request.' });
+    return;
+  }
+
+  const rate = checkRateLimit(req.user!.uid);
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfterSec ?? 60));
+    res.status(429).json({
+      error: rate.message,
+      retryAfterSec: rate.retryAfterSec,
+    });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  let clientClosed = false;
+  const abortController = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+      abortController.abort();
+    }
+  });
+
+  const sendEvent = (event: string, data: unknown) => {
+    if (clientClosed || res.writableEnded) return;
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  try {
+    const built = buildStudyPrompt(parsed.data.toolId, parsed.data.inputs);
+
+    const result = await runGeminiAssistant({
+      prompt: built.prompt,
+      mode: built.mode,
+      systemInstruction: `${built.systemInstruction}${getLanguageInstruction(parsed.data.responseLanguage)}`,
+      history: [],
+      attachment: null,
+      geminiModel: built.preferredModel,
+      signal: abortController.signal,
+      onRoute: (route) => {
+        sendEvent('route', { modelId: route.modelId, label: route.label });
+      },
+      onDelta: (text) => sendEvent('delta', { text }),
+      onResetStream: () => sendEvent('reset', {}),
+    });
+
+    sendEvent('done', {
+      content: result.finalAnswer,
+      modelLabel: result.routeLabel,
+      quota: {
+        remainingHour: rate.remainingHour,
+        limitHour: rate.limitHour,
+      },
+    });
+    res.end();
+  } catch (error) {
+    console.error('Study mode run error:', error);
+    sendEvent('error', { error: error instanceof Error ? error.message : 'Unable to generate study material.' });
+    if (!res.writableEnded) res.end();
+  }
+});
+
+// AI Coding Assistant — streaming code generation, line-by-line walkthrough, error debugging, sample I/O, algorithms & viva Q&A
+app.post('/api/coding/run', requireAuth, async (req: AuthRequest, res) => {
+  const parsed = codingRunSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid coding assistant request.' });
+    return;
+  }
+
+  const { action, code, prompt, errorMessage } = parsed.data;
+  if (action === 'generate' && !prompt.trim()) {
+    res.status(400).json({ error: 'Please describe the code you want to generate.' });
+    return;
+  }
+  if (action === 'explain' && !code.trim()) {
+    res.status(400).json({ error: 'Please paste or write some code to explain line by line.' });
+    return;
+  }
+  if (action === 'error' && !code.trim() && !errorMessage.trim()) {
+    res.status(400).json({ error: 'Please paste your error message or code to diagnose.' });
+    return;
+  }
+  if ((action === 'io' || action === 'algorithm' || action === 'viva') && !code.trim() && !prompt.trim()) {
+    res.status(400).json({ error: 'Please enter a topic or paste your code first.' });
+    return;
+  }
+
+  const rate = checkRateLimit(req.user!.uid);
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfterSec ?? 60));
+    res.status(429).json({
+      error: rate.message,
+      retryAfterSec: rate.retryAfterSec,
+    });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  let clientClosed = false;
+  const abortController = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+      abortController.abort();
+    }
+  });
+
+  const sendEvent = (event: string, data: unknown) => {
+    if (clientClosed || res.writableEnded) return;
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  try {
+    const built = buildCodingPrompt(parsed.data);
+
+    const result = await runGeminiAssistant({
+      prompt: built.prompt,
+      mode: built.mode,
+      systemInstruction: `${built.systemInstruction}${getLanguageInstruction(parsed.data.responseLanguage)}`,
+      history: [],
+      attachment: null,
+      geminiModel: built.preferredModel,
+      signal: abortController.signal,
+      onRoute: (route) => {
+        sendEvent('route', { modelId: route.modelId, label: route.label });
+      },
+      onDelta: (text) => sendEvent('delta', { text }),
+      onResetStream: () => sendEvent('reset', {}),
+    });
+
+    sendEvent('done', {
+      content: result.finalAnswer,
+      modelLabel: result.routeLabel,
+      quota: {
+        remainingHour: rate.remainingHour,
+        limitHour: rate.limitHour,
+      },
+    });
+    res.end();
+  } catch (error) {
+    console.error('Coding assistant run error:', error);
+    sendEvent('error', {
+      error: error instanceof Error ? error.message : 'Unable to process your code right now.',
+    });
+    if (!res.writableEnded) res.end();
+  }
+});
+
+function isRecitationError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  const code = String((err as { code?: unknown; error?: { code?: unknown } })?.code ?? (err as { error?: { code?: unknown } })?.error?.code ?? '').toLowerCase();
+  return msg.includes('recitation') || msg.includes('copyright') || code === 'recitation';
+}
+
+async function generateStudyJson(params: {
+  client: NonNullable<ReturnType<typeof getGeminiClient>>;
+  models: string[];
+  systemInstruction: string;
+  input: string;
+  schema: Record<string, unknown>;
+  timeoutMs?: number;
+}): Promise<{ raw: string; modelId: string }> {
+  const timeoutMs = params.timeoutMs ?? 25_000;
+  let lastError: unknown = null;
+
+  for (let i = 0; i < params.models.length; i += 1) {
+    const modelId = params.models[i]!;
+    const isRetry = i > 0;
+    const retryNote = isRetry
+      ? '\n\nIMPORTANT: Use completely fresh, original, everyday wording and simple student-friendly examples. Do NOT copy standard textbook sentences verbatim.'
+      : '';
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const request = params.client.interactions.create({
+        model: modelId,
+        system_instruction: `${params.systemInstruction}${retryNote}`,
+        input: params.input,
+        generation_config: {
+          thinking_level: modelId === 'gemini-3.5-flash-lite' ? 'minimal' : 'low',
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: params.schema,
+        },
+        store: false,
+        stream: false,
+      }) as Promise<{ output_text?: string }>;
+
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`Study JSON timeout after ${timeoutMs}ms`)), timeoutMs);
+      });
+
+      const interaction = await Promise.race([request, timeoutPromise]);
+      const raw = interaction.output_text?.trim() ?? '';
+      if (!raw) {
+        lastError = new Error('Gemini returned an empty response.');
+        continue;
+      }
+      return { raw, modelId };
+    } catch (err) {
+      lastError = err;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  throw lastError ?? new Error('Unable to generate study content.');
+}
+
+// Student Study Mode — interactive MCQs with explanations (structured JSON)
+app.post('/api/study/mcqs', requireAuth, async (req: AuthRequest, res) => {
+  const parsed = studyMcqSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid MCQ request.' });
+    return;
+  }
+
+  const rate = checkRateLimit(req.user!.uid);
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfterSec ?? 60));
+    res.status(429).json({ error: rate.message, retryAfterSec: rate.retryAfterSec });
+    return;
+  }
+
+  const client = getGeminiClient();
+  if (!client) {
+    res.status(503).json({ error: 'Google Gemini is not configured on the server.' });
+    return;
+  }
+
+  try {
+    const { topic, count, difficulty } = parsed.data;
+    const { raw } = await generateStudyJson({
+      client,
+      models: ['gemini-helium', 'gemini-3.5-flash-lite'],
+      systemInstruction:
+        'You create accurate, fair exam-style multiple-choice questions for school and college students. Paraphrase every question, option, and explanation in your own original, conversational words—never quote textbook definitions verbatim. Never use raw LaTeX delimiters or backslashes; write plain readable math symbols like x², √x, a / b, ≤, ≥, ≠. Every explanation must be short, friendly, and clear.',
+      input: `Create exactly ${count} original ${difficulty}-level multiple-choice questions testing understanding (with practical examples where helpful) for:\n\n${topic}`,
+      schema: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            question: { type: 'string' },
+            options: { type: 'array', items: { type: 'string' } },
+            correctIndex: { type: 'integer' },
+            explanation: { type: 'string' },
+          },
+          required: ['question', 'options', 'correctIndex', 'explanation'],
+        },
+      },
+    });
+
+    const parsedItems = safeParseJson<StudyMcqItem[]>(raw);
+    const items = (parsedItems ?? [])
+      .filter(
+        (q) =>
+          q &&
+          typeof q.question === 'string' &&
+          Array.isArray(q.options) &&
+          q.options.length >= 2 &&
+          typeof q.correctIndex === 'number' &&
+          q.correctIndex >= 0 &&
+          q.correctIndex < q.options.length,
+      )
+      .slice(0, Number(count));
+
+    if (items.length === 0) {
+      res.status(502).json({ error: 'Could not generate clean MCQs. Please try again with a clearer topic.' });
+      return;
+    }
+
+    res.json({
+      questions: items,
+      quota: { remainingHour: rate.remainingHour, limitHour: rate.limitHour },
+    });
+  } catch (error) {
+    console.error('Study MCQs error:', error);
+    if (isRecitationError(error)) {
+      res.status(400).json({
+        error: 'Gemini blocked this wording as too close to source text. Try rephrasing your topic or adding your own notes.',
+      });
+      return;
+    }
+    res.status(502).json({ error: 'Gemini could not generate MCQs right now. Please retry in a moment.' });
+  }
+});
+
+// Student Study Mode — interactive flip flashcards (structured JSON)
+app.post('/api/study/flashcards', requireAuth, async (req: AuthRequest, res) => {
+  const parsed = studyFlashcardsSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid flashcard request.' });
+    return;
+  }
+
+  const rate = checkRateLimit(req.user!.uid);
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfterSec ?? 60));
+    res.status(429).json({ error: rate.message, retryAfterSec: rate.retryAfterSec });
+    return;
+  }
+
+  const client = getGeminiClient();
+  if (!client) {
+    res.status(503).json({ error: 'Google Gemini is not configured on the server.' });
+    return;
+  }
+
+  try {
+    const { topic, count } = parsed.data;
+    const { raw } = await generateStudyJson({
+      client,
+      models: ['gemini-3.5-flash-lite', 'gemini-helium'],
+      systemInstruction:
+        'You create concise, high-retention study flashcards for students. Front should be a short original question or cue. Back should be a crisp 1-to-3 sentence explanation paraphrased in your own original everyday words—never copy textbook wording verbatim. Do not use raw LaTeX delimiters.',
+      input: `Create exactly ${count} original study flashcards with simple, everyday explanations for:\n\n${topic}`,
+      schema: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            front: { type: 'string' },
+            back: { type: 'string' },
+          },
+          required: ['front', 'back'],
+        },
+      },
+    });
+
+    const parsedCards = safeParseJson<StudyFlashcardItem[]>(raw);
+    const cards = (parsedCards ?? [])
+      .filter((c) => c && typeof c.front === 'string' && typeof c.back === 'string' && c.front.trim() && c.back.trim())
+      .slice(0, Number(count));
+
+    if (cards.length === 0) {
+      res.status(502).json({ error: 'Could not generate flashcards. Please try again with a clearer topic.' });
+      return;
+    }
+
+    res.json({
+      cards,
+      quota: { remainingHour: rate.remainingHour, limitHour: rate.limitHour },
+    });
+  } catch (error) {
+    console.error('Study flashcards error:', error);
+    if (isRecitationError(error)) {
+      res.status(400).json({
+        error: 'Gemini blocked this wording as too close to source text. Try rephrasing your topic or adding your own notes.',
+      });
+      return;
+    }
+    res.status(502).json({ error: 'Gemini could not generate flashcards right now. Please retry in a moment.' });
+  }
+});
+
+// Chat with PDF & Documents — page-aware streaming Q&A with source page citations
+app.post('/api/docs/ask', requireAuth, async (req: AuthRequest, res) => {
+  const parsed = docChatSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: parsed.error.issues[0]?.message ?? 'Invalid document question request.',
+    });
+    return;
+  }
+
+  const rate = checkRateLimit(req.user!.uid);
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfterSec ?? 60));
+    res.status(429).json({
+      error: rate.message,
+      retryAfterSec: rate.retryAfterSec,
+    });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  let clientClosed = false;
+  const abortController = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+      abortController.abort();
+    }
+  });
+
+  const sendEvent = (event: string, data: unknown) => {
+    if (clientClosed || res.writableEnded) return;
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  try {
+    const built = buildDocChatPrompt(parsed.data);
+    sendEvent('sources', {
+      pages: built.selectedPageNumbers,
+      truncated: built.truncated,
+    });
+
+    const result = await runGeminiAssistant({
+      prompt: built.prompt,
+      mode: 'pdf',
+      systemInstruction: `${built.systemInstruction}${getLanguageInstruction(parsed.data.responseLanguage)}`,
+      history: (parsed.data.history ?? []).slice(-6),
+      attachment: null,
+      geminiModel: built.preferredModel,
+      signal: abortController.signal,
+      onRoute: (route) => {
+        sendEvent('route', { modelId: route.modelId, label: route.label });
+      },
+      onDelta: (text) => sendEvent('delta', { text }),
+      onResetStream: () => sendEvent('reset', {}),
+    });
+
+    const citedPages = extractCitedPages(
+      result.finalAnswer,
+      parsed.data.totalPages,
+      parsed.data.pageLabel,
+    );
+    const sourcePages =
+      citedPages.length > 0 ? citedPages : built.selectedPageNumbers.slice(0, 6);
+
+    sendEvent('done', {
+      content: result.finalAnswer,
+      sourcePages,
+      citedExplicitly: citedPages.length > 0,
+      modelLabel: result.routeLabel,
+      quota: {
+        remainingHour: rate.remainingHour,
+        limitHour: rate.limitHour,
+      },
+    });
+    res.end();
+  } catch (error) {
+    console.error('Document Lab ask error:', error);
+    sendEvent('error', {
+      error:
+        error instanceof Error
+          ? error.message
+          : 'Unable to answer from this document right now.',
+    });
+    if (!res.writableEnded) res.end();
+  }
+});
+
+// Career & Job Assistant — streaming runner (cover letter, interview Qs, JD summary, skill gap)
+app.post('/api/career/run', requireAuth, async (req: AuthRequest, res) => {
+  const parsed = careerRunSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid career tool request.' });
+    return;
+  }
+
+  const rate = checkRateLimit(req.user!.uid);
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfterSec ?? 60));
+    res.status(429).json({ error: rate.message, retryAfterSec: rate.retryAfterSec });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  let clientClosed = false;
+  const abortController = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+      abortController.abort();
+    }
+  });
+
+  const sendEvent = (event: string, data: unknown) => {
+    if (clientClosed || res.writableEnded) return;
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  try {
+    const built = buildCareerStreamPrompt(parsed.data.toolId, parsed.data.inputs);
+
+    const result = await runGeminiAssistant({
+      prompt: built.prompt,
+      mode: built.mode,
+      systemInstruction: built.systemInstruction,
+      history: [],
+      attachment: null,
+      geminiModel: built.preferredModel,
+      signal: abortController.signal,
+      onRoute: (route) => {
+        sendEvent('route', { modelId: route.modelId, label: route.label });
+      },
+      onDelta: (text) => sendEvent('delta', { text }),
+      onResetStream: () => sendEvent('reset', {}),
+    });
+
+    sendEvent('done', {
+      content: result.finalAnswer,
+      modelLabel: result.routeLabel,
+      quota: {
+        remainingHour: rate.remainingHour,
+        limitHour: rate.limitHour,
+      },
+    });
+    res.end();
+  } catch (error) {
+    console.error('Career run error:', error);
+    sendEvent('error', {
+      error: error instanceof Error ? error.message : 'Unable to generate career content.',
+    });
+    if (!res.writableEnded) res.end();
+  }
+});
+
+// Career & Job Assistant — honest Resume vs. Job Description comparison (structured JSON)
+app.post('/api/career/match', requireAuth, async (req: AuthRequest, res) => {
+  const parsed = careerMatchSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: parsed.error.issues[0]?.message ?? 'Please provide both your resume and a job description.',
+    });
+    return;
+  }
+
+  const rate = checkRateLimit(req.user!.uid);
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfterSec ?? 60));
+    res.status(429).json({ error: rate.message, retryAfterSec: rate.retryAfterSec });
+    return;
+  }
+
+  const client = getGeminiClient();
+  if (!client) {
+    res.status(503).json({ error: 'Google Gemini is not configured on the server.' });
+    return;
+  }
+
+  try {
+    const { resumeText, jobDescription } = parsed.data;
+    const { raw } = await generateStudyJson({
+      client,
+      models: ['gemini-helium', 'gemini-3.5-flash-lite'],
+      systemInstruction:
+        'You are an honest career reviewer comparing a candidate resume against a job description. CRITICAL ETHICS RULE: NEVER invent, fabricate, or suggest claiming qualifications, employers, metrics, tools, or degrees the candidate does not already have. Clearly list (1) matched skills present in BOTH documents, (2) missing required/preferred skills absent from the resume, (3) important JD keywords missing from phrasing, (4) honest phrasing improvements using only real facts from the resume, and (5) realistic next steps to close gaps honestly.',
+      input: `Compare this candidate's resume against the job description.\n\n=== RESUME ===\n${resumeText}\n\n=== JOB DESCRIPTION ===\n${jobDescription}`,
+      schema: {
+        type: 'object',
+        properties: {
+          summary: { type: 'string' },
+          matchLabel: {
+            type: 'string',
+            enum: ['Strong match', 'Moderate match', 'Early match'],
+          },
+          matchedSkills: { type: 'array', items: { type: 'string' } },
+          missingSkills: { type: 'array', items: { type: 'string' } },
+          keywordGaps: { type: 'array', items: { type: 'string' } },
+          honestImprovements: { type: 'array', items: { type: 'string' } },
+          nextSteps: { type: 'array', items: { type: 'string' } },
+        },
+        required: [
+          'summary',
+          'matchLabel',
+          'matchedSkills',
+          'missingSkills',
+          'keywordGaps',
+          'honestImprovements',
+          'nextSteps',
+        ],
+      },
+      timeoutMs: 28_000,
+    });
+
+    const data = safeParseJson<ResumeMatchResult>(raw);
+    if (!data || typeof data.summary !== 'string') {
+      res.status(502).json({ error: 'Could not parse the comparison result. Please retry.' });
+      return;
+    }
+
+    const toStringList = (arr: unknown): string[] =>
+      Array.isArray(arr)
+        ? arr.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 20)
+        : [];
+
+    const matchLabel =
+      data.matchLabel === 'Strong match' ||
+      data.matchLabel === 'Moderate match' ||
+      data.matchLabel === 'Early match'
+        ? data.matchLabel
+        : 'Moderate match';
+
+    res.json({
+      result: {
+        summary: data.summary.trim(),
+        matchLabel,
+        matchedSkills: toStringList(data.matchedSkills),
+        missingSkills: toStringList(data.missingSkills),
+        keywordGaps: toStringList(data.keywordGaps),
+        honestImprovements: toStringList(data.honestImprovements),
+        nextSteps: toStringList(data.nextSteps),
+      },
+      quota: { remainingHour: rate.remainingHour, limitHour: rate.limitHour },
+    });
+  } catch (error) {
+    console.error('Career match error:', error);
+    res.status(502).json({
+      error: 'Gemini could not compare your resume right now. Please retry in a moment.',
+    });
+  }
+});
+
+// Career & Job Assistant — interactive multi-turn mock interviewer
+app.post('/api/career/mock', requireAuth, async (req: AuthRequest, res) => {
+  const parsed = careerMockSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: parsed.error.issues[0]?.message ?? 'Invalid mock interview request.',
+    });
+    return;
+  }
+
+  const rate = checkRateLimit(req.user!.uid);
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfterSec ?? 60));
+    res.status(429).json({ error: rate.message, retryAfterSec: rate.retryAfterSec });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  let clientClosed = false;
+  const abortController = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+      abortController.abort();
+    }
+  });
+
+  const sendEvent = (event: string, data: unknown) => {
+    if (clientClosed || res.writableEnded) return;
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  try {
+    const built = buildMockInterviewPrompt(parsed.data);
+
+    const result = await runGeminiAssistant({
+      prompt: built.prompt,
+      mode: 'project',
+      systemInstruction: built.systemInstruction,
+      history: [],
+      attachment: null,
+      geminiModel: built.preferredModel,
+      signal: abortController.signal,
+      onRoute: (route) => {
+        sendEvent('route', { modelId: route.modelId, label: route.label });
+      },
+      onDelta: (text) => sendEvent('delta', { text }),
+      onResetStream: () => sendEvent('reset', {}),
+    });
+
+    sendEvent('done', {
+      content: result.finalAnswer,
+      modelLabel: result.routeLabel,
+      quota: {
+        remainingHour: rate.remainingHour,
+        limitHour: rate.limitHour,
+      },
+    });
+    res.end();
+  } catch (error) {
+    console.error('Mock interview error:', error);
+    sendEvent('error', {
+      error: error instanceof Error ? error.message : 'Unable to continue the mock interview.',
+    });
+    if (!res.writableEnded) res.end();
+  }
+});
+
+// Catch-all JSON 404 for unknown API endpoints
+app.all('/api/*', (_req, res) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
+});
+
+// Consistent JSON error handler (e.g. malformed JSON body or oversized payload)
+app.use(
+  (
+    err: { status?: number; statusCode?: number; type?: string },
+    _req: express.Request,
+    res: express.Response,
+    next: express.NextFunction,
+  ) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    if (err.type === 'entity.too.large') {
+      res.status(413).json({ error: 'Request payload is too large. Please upload a smaller file.' });
+      return;
+    }
+    if (err.type === 'entity.parse.failed' || err.status === 400 || err.statusCode === 400) {
+      res.status(400).json({ error: 'Malformed JSON request body.' });
+      return;
+    }
+    console.error('Unhandled Express error:', err);
+    res.status(500).json({ error: 'Unexpected server error. Please try again.' });
+  },
+);
 
 // Mount Vite middlewares in dev or static dist in production
 async function startServer() {
@@ -606,8 +1616,6 @@ export class ErrorOverlay extends HTMLElement {}
 
   app.listen(port, '0.0.0.0', () => {
     console.log(`NEXORA AI server listening on http://0.0.0.0:${port}`);
-    // Pre-warm free model catalogs in the background so the first chat is fast
-    void Promise.allSettled([listGroqModels(), listFreeOpenRouterModels()]);
   });
 }
 

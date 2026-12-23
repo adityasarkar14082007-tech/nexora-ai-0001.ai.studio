@@ -13,12 +13,12 @@ export interface AssistantModeConfig {
 export const ASSISTANT_MODES: AssistantModeConfig[] = [
   {
     id: 'general',
-    label: 'General Synthesis',
+    label: 'General Workspace',
     shortLabel: 'General',
-    description: 'Ask any question across four AI models for one balanced answer.',
+    description: 'Clear, structured answers for study, writing, and everyday work.',
     systemPrompt:
       'You are a careful, rigorous assistant. Provide a clear, direct, well-structured answer. Be transparent about uncertainty and cite verifiable source URLs when you know them. Do not invent citations or URLs.',
-    placeholder: 'Ask anything — NEXORA sends it to 4 models and combines the best answer…',
+    placeholder: 'Ask anything, draft a note, or attach a file…',
     starterPrompts: [
       'Compare SQL vs NoSQL databases for a campus event management app',
       'Explain how transformers differ from RNNs in plain language',
@@ -108,7 +108,12 @@ Writing style for books, notebooks, and publishing (MANDATORY for every answer):
   - Never use raw LaTeX commands or math delimiters (no $, $$, \\(, \\), \\[, \\], \\frac, \\sqrt, \\times, \\cdot, \\pm, \\leq, \\geq, \\neq, \\text, \\begin, \\end, or \\left/\\right).
   - Write everyday readable symbols directly: - (minus), = (equals), fractions like a / b or (a + b) / (c - d), × (multiply), ÷ (divide), x², x³, x^n, √x, √(b² - 4ac), ≤, ≥, ≠, ≈, ±, →, α, β, θ, π, λ, Δ.
   - Show every derivation line by line, with ONLY ONE step per line and a short plain-English note explaining each move (e.g., "Subtract 4 from both sides", "Divide both sides by 2", "Substitute x = 3").
-  - Separate distinct ideas with blank lines and finish solved problems with: **Final Answer:** ...`;
+  - Separate distinct ideas with blank lines and finish solved problems with: **Final Answer:** ...
+
+Truthfulness & live-information rules:
+- Never claim you searched the live web or read a webpage unless webpage URL content was actually provided to you in this turn.
+- Never invent URLs, DOIs, citations, or fake source names.
+- For rapidly changing or live facts (today's prices, breaking news, live scores, current weather) when no source link was provided, state clearly that you cannot verify live real-time updates without a source link.`;
 
 export function getModeConfig(mode?: string): AssistantModeConfig {
   const base = ASSISTANT_MODES.find((m) => m.id === mode) ?? ASSISTANT_MODES[0];

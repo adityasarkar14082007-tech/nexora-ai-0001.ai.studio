@@ -1,4 +1,12 @@
-export type ProviderName = 'gemini' | 'groq' | 'openrouter';
+export type ProviderName = 'gemini';
+
+export type GeminiThinkingLevel = 'minimal' | 'low' | 'medium' | 'high';
+
+export type GeminiSelection =
+  | 'auto'
+  | 'gemini-3.5-flash-lite'
+  | 'gemini-helium'
+  | 'gemini-4-hydrogen';
 
 export type AssistantModeId =
   | 'general'
@@ -27,15 +35,27 @@ export interface ModelQueryInput {
   history: ConversationTurn[];
   attachment?: AttachmentPayload | null;
   modelId: string;
+  thinkingLevel?: GeminiThinkingLevel;
+  useUrlContext?: boolean;
   signal?: AbortSignal;
+  onDelta?: (textDelta: string) => void;
 }
 
 export interface ModelOption {
-  id: string;
+  id: GeminiSelection;
   label: string;
+  description?: string;
   provider: ProviderName;
   isFree: boolean;
-  contextLength?: number;
+  badge?: string;
+}
+
+export interface RouteDecision {
+  modelId: 'gemini-3.5-flash-lite' | 'gemini-helium' | 'gemini-4-hydrogen';
+  thinkingLevel?: GeminiThinkingLevel;
+  useUrlContext: boolean;
+  reason: string;
+  label: string;
 }
 
 export interface ProviderResponse {
@@ -48,19 +68,21 @@ export interface ProviderResponse {
   error?: string;
   latencyMs: number;
   sources: string[];
+  routeReason?: string;
+  fallbackUsed?: boolean;
 }
 
-export interface SynthesisResult {
+export interface GeminiRunResult {
   finalAnswer: string;
-  managerProvider: 'gemini' | 'groq' | 'none';
-  managerModel: string;
-  disagreements: string[];
-  uncertainties: string[];
-  unsupportedClaims: string[];
+  modelId: string;
+  routeLabel: string;
+  routeReason: string;
+  status: ProviderResponse['status'];
   sources: string[];
-  succeededCount: number;
-  totalCount: number;
-  note?: string;
+  latencyMs: number;
+  usedUrlContext: boolean;
+  fallbackUsed: boolean;
+  response: ProviderResponse;
 }
 
 export function extractUrls(text: string): string[] {
@@ -87,5 +109,18 @@ export function isRateLimitError(status?: number, message = ''): boolean {
     lower.includes('quota') ||
     lower.includes('resource_exhausted') ||
     lower.includes('too many requests')
+  );
+}
+
+export function isTransientError(status?: number, message = ''): boolean {
+  if (status === 500 || status === 502 || status === 503 || status === 504) {
+    return true;
+  }
+  const lower = message.toLowerCase();
+  return (
+    lower.includes('high demand') ||
+    lower.includes('overloaded') ||
+    lower.includes('unavailable') ||
+    lower.includes('try again later')
   );
 }

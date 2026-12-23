@@ -6,16 +6,16 @@
     <title>NEXORA AI</title>
     <meta
       name="description"
-      content="Multi-AI workspace that queries four independent models, compares their answers, and synthesizes one refined response for students and professionals."
+      content="Focused, structured AI workspace powered by Google Gemini for students and working professionals."
     />
     <meta property="og:title" content="NEXORA AI" />
     <meta
       property="og:description"
-      content="One question, four AI models, one carefully combined and improved answer."
+      content="Clear, notebook-ready answers powered by Google Gemini for study, writing, and work."
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#111111" />
+    <meta name="theme-color" content="#F7F7F5" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -23,6 +23,9 @@
     <script>
       try {
         var t = localStorage.getItem('nexora-theme');
+        if (t === 'system') {
+          t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'midnight' : 'paper';
+        }
         if (t === 'paper' || t === 'midnight' || t === 'matcha' || t === 'dusk') {
           document.documentElement.dataset.theme = t;
         }

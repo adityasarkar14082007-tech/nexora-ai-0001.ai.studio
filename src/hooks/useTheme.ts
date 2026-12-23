@@ -12,17 +12,24 @@ export interface ThemePreset {
 export const THEME_PRESETS: ThemePreset[] = [
   {
     id: 'paper',
-    label: 'Paper',
-    swatch: '#ffffff',
-    borderSwatch: '#111111',
-    metaColor: '#ffffff',
+    label: 'Light',
+    swatch: '#F7F7F5',
+    borderSwatch: '#191A1C',
+    metaColor: '#F7F7F5',
   },
   {
     id: 'midnight',
-    label: 'Midnight',
-    swatch: '#0c0d10',
-    borderSwatch: '#e5e7eb',
-    metaColor: '#0c0d10',
+    label: 'Dark',
+    swatch: '#101112',
+    borderSwatch: '#A8B5CC',
+    metaColor: '#101112',
+  },
+  {
+    id: 'system',
+    label: 'System',
+    swatch: 'linear-gradient(135deg, #F7F7F5 50%, #101112 50%)',
+    borderSwatch: '#62666D',
+    metaColor: '#F7F7F5',
   },
   {
     id: 'matcha',
@@ -41,7 +48,7 @@ export const THEME_PRESETS: ThemePreset[] = [
 ];
 
 const STORAGE_KEY = 'nexora-theme';
-const VALID_THEMES = new Set<ThemeId>(['paper', 'midnight', 'matcha', 'dusk']);
+const VALID_THEMES = new Set<ThemeId>(['paper', 'midnight', 'system', 'matcha', 'dusk']);
 
 function readStoredTheme(): ThemeId {
   try {
@@ -53,9 +60,18 @@ function readStoredTheme(): ThemeId {
   return 'paper';
 }
 
+function getResolvedTheme(theme: ThemeId): Exclude<ThemeId, 'system'> {
+  if (theme !== 'system') return theme;
+  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
+    return 'midnight';
+  }
+  return 'paper';
+}
+
 function applyThemeToDom(theme: ThemeId) {
-  document.documentElement.dataset.theme = theme;
-  const preset = THEME_PRESETS.find((t) => t.id === theme) ?? THEME_PRESETS[0];
+  const resolved = getResolvedTheme(theme);
+  document.documentElement.dataset.theme = resolved;
+  const preset = THEME_PRESETS.find((t) => t.id === resolved) ?? THEME_PRESETS[0];
   let meta = document.querySelector('meta[name="theme-color"]');
   if (!meta) {
     meta = document.createElement('meta');
@@ -75,12 +91,23 @@ export function useTheme() {
     } catch {
       // Ignore storage write errors
     }
+
+    if (theme !== 'system' || typeof window === 'undefined' || !window.matchMedia) {
+      return;
+    }
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => applyThemeToDom('system');
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
   }, [theme]);
 
   const cycleTheme = () => {
     setTheme((curr) => {
-      const idx = THEME_PRESETS.findIndex((t) => t.id === curr);
-      return THEME_PRESETS[(idx + 1) % THEME_PRESETS.length].id;
+      const resolved = getResolvedTheme(curr);
+      if (resolved === 'paper') return 'midnight';
+      if (resolved === 'midnight') return 'matcha';
+      if (resolved === 'matcha') return 'dusk';
+      return 'paper';
     });
   };
 

@@ -24,7 +24,7 @@ export default defineConfig(() => {
           name: 'NEXORA AI',
           short_name: 'NEXORA AI',
           description:
-            'Multi-AI workspace that queries four models, compares their answers, and synthesizes one refined response.',
+            'Focused, structured AI workspace powered by Google Gemini for students and professionals.',
           theme_color: '#111111',
           background_color: '#ffffff',
           display: 'standalone',
