@@ -193,6 +193,13 @@ export function ModelSettingsModal({
                   </option>
                 ))}
               </select>
+              {(draft.openrouterModelA ?? catalog.providers.openrouter.defaultModelA) &&
+                (draft.openrouterModelA ?? catalog.providers.openrouter.defaultModelA) ===
+                  (draft.openrouterModelB ?? catalog.providers.openrouter.defaultModelB) && (
+                  <p className="mt-1.5 text-[11px] text-neutral-600">
+                    Choose two different free models for better cross-model comparison. If left identical, the server automatically swaps Slot 4 to another free model.
+                  </p>
+                )}
             </label>
 
             <div>

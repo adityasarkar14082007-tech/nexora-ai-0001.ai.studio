@@ -63,8 +63,36 @@ function AnswerActions({
     }
   };
 
+  const handleDownloadImage = () => {
+    if (!message.generatedImage) return;
+    const a = document.createElement('a');
+    a.href = message.generatedImage;
+    const slug =
+      title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40) || 'nexora-image';
+    const ext = message.generatedImage.startsWith('data:image/jpeg') ? 'jpg' : message.generatedImage.startsWith('data:image/webp') ? 'webp' : 'png';
+    a.download = `${slug}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
   return (
     <div className="mt-3 flex flex-wrap items-center gap-1">
+      {message.generatedImage && (
+        <button
+          type="button"
+          onClick={handleDownloadImage}
+          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md bg-neutral-900 px-2.5 text-xs font-medium text-white hover:bg-neutral-800 transition-colors"
+        >
+          <Download className="h-3.5 w-3.5" />
+          <span>Download image</span>
+        </button>
+      )}
+
       <button
         type="button"
         onClick={() => void handleCopy()}
@@ -74,32 +102,36 @@ function AnswerActions({
         <span>{copied ? 'Copied' : 'Copy'}</span>
       </button>
 
-      <button
-        type="button"
-        onClick={() => downloadMarkdown(title, message.content, message)}
-        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2 text-xs text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 transition-colors"
-      >
-        <Download className="h-3.5 w-3.5" />
-        <span>Markdown</span>
-      </button>
+      {!message.generatedImage && (
+        <>
+          <button
+            type="button"
+            onClick={() => downloadMarkdown(title, message.content, message)}
+            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2 text-xs text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 transition-colors"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Markdown</span>
+          </button>
 
-      <button
-        type="button"
-        onClick={() => exportAnswerToPdf(title, message.content, message)}
-        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2 text-xs text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 transition-colors"
-      >
-        <FileText className="h-3.5 w-3.5" />
-        <span>PDF</span>
-      </button>
+          <button
+            type="button"
+            onClick={() => exportAnswerToPdf(title, message.content, message)}
+            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2 text-xs text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 transition-colors"
+          >
+            <FileText className="h-3.5 w-3.5" />
+            <span>PDF</span>
+          </button>
 
-      <button
-        type="button"
-        onClick={() => void exportAnswerToDocx(title, message.content, message)}
-        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2 text-xs text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 transition-colors"
-      >
-        <FileText className="h-3.5 w-3.5" />
-        <span>DOCX</span>
-      </button>
+          <button
+            type="button"
+            onClick={() => void exportAnswerToDocx(title, message.content, message)}
+            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2 text-xs text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 transition-colors"
+          >
+            <FileText className="h-3.5 w-3.5" />
+            <span>DOCX</span>
+          </button>
+        </>
+      )}
 
       {showRetry && onRetry && (
         <button

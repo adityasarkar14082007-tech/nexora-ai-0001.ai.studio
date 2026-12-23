@@ -52,6 +52,7 @@ export function Sidebar({
   onSignOut,
 }: SidebarProps) {
   const [search, setSearch] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
   const filteredConversations = conversations.filter((c) => {
     const matchesProject = activeProjectId === null || c.projectId === activeProjectId;
@@ -173,11 +174,13 @@ export function Sidebar({
             <ul className="space-y-0.5">
               {filteredConversations.map((c) => {
                 const isActive = c.id === activeConversationId;
+                const confirming = confirmDeleteId === c.id;
                 return (
                   <li key={c.id} className="group flex items-center gap-1">
                     <button
                       type="button"
                       onClick={() => {
+                        setConfirmDeleteId(null);
                         onSelectConversation(c.id);
                         onCloseMobile();
                       }}
@@ -190,14 +193,29 @@ export function Sidebar({
                       <MessageSquare className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
                       <span className="truncate">{c.title}</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteConversation(c.id)}
-                      aria-label={`Delete chat ${c.title}`}
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-neutral-400 opacity-100 md:opacity-0 md:group-hover:opacity-100 hover:bg-neutral-200 hover:text-neutral-900 transition-opacity"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    {confirming ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmDeleteId(null);
+                          onDeleteConversation(c.id);
+                        }}
+                        onBlur={() => setConfirmDeleteId(null)}
+                        aria-label={`Confirm delete chat ${c.title}`}
+                        className="min-h-[30px] shrink-0 rounded-md bg-neutral-900 px-2 text-[11px] font-medium text-white hover:bg-neutral-800 whitespace-nowrap"
+                      >
+                        Delete
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(c.id)}
+                        aria-label={`Delete chat ${c.title}`}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-neutral-400 opacity-100 md:opacity-0 md:group-hover:opacity-100 hover:bg-neutral-200 hover:text-neutral-900 transition-opacity"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </li>
                 );
               })}

@@ -169,7 +169,7 @@ export async function queryGroq(
       body: JSON.stringify({
         model: modelId,
         messages,
-        max_tokens: 2048,
+        max_tokens: 4096,
       }),
       signal: input.signal,
     });
