@@ -36,6 +36,25 @@ function isStrictlyFree(entry: OpenRouterCatalogEntry): boolean {
   );
 }
 
+function isTextChatModel(id: string): boolean {
+  const lower = id.toLowerCase();
+  const excluded = [
+    'lyria',
+    'whisper',
+    'tts',
+    'audio',
+    'music',
+    'image',
+    'video',
+    'veo',
+    'embed',
+    'moderation',
+    'guard',
+    'toolcall',
+  ];
+  return !excluded.some((token) => lower.includes(token)) && !id.startsWith('~');
+}
+
 export async function listFreeOpenRouterModels(): Promise<ModelOption[]> {
   if (cachedFreeModels && Date.now() < cachedFreeModels.expiresAt) {
     return cachedFreeModels.items;
@@ -55,10 +74,10 @@ export async function listFreeOpenRouterModels(): Promise<ModelOption[]> {
 
     const payload = (await resp.json()) as { data?: OpenRouterCatalogEntry[] };
     const freeItems = (payload.data ?? [])
-      .filter((m) => m.id && isStrictlyFree(m))
+      .filter((m) => m.id && isStrictlyFree(m) && isTextChatModel(m.id))
       .map((m) => ({
         id: m.id,
-        label: m.name ? `${m.name} (Free)` : `${m.id} (Free)`,
+        label: m.name ? `${m.name.replace(/\s*\(free\)\s*/i, '')} (Free)` : `${m.id} (Free)`,
         provider: 'openrouter' as const,
         isFree: true,
         contextLength: m.context_length,
