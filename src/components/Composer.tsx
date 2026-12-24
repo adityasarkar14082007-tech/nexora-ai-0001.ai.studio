@@ -12,12 +12,14 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type { AssistantModeId, PendingAttachment } from '../types.ts';
+import type { AssistantModeId, PendingAttachment, ResponseMode } from '../types.ts';
 import type { VoiceLanguageOption } from '../hooks/useVoiceLanguage.ts';
 
 interface ComposerProps {
   placeholder: string;
   mode: AssistantModeId;
+  responseMode: ResponseMode;
+  onChangeResponseMode: (next: ResponseMode) => void;
   disabled: boolean;
   loading: boolean;
   onSend: (prompt: string, attachment: PendingAttachment | null) => Promise<boolean | void>;
@@ -95,6 +97,8 @@ function formatBytes(bytes: number): string {
 
 export function Composer({
   placeholder,
+  responseMode,
+  onChangeResponseMode,
   disabled,
   loading,
   onSend,
@@ -327,7 +331,7 @@ export function Composer({
   const isDefaultLang = language === 'en';
 
   return (
-    <div className="shrink-0 bg-canvas px-3 pt-2 pb-safe sm:px-6">
+    <div className="shrink-0 bg-canvas px-3 pt-2 pb-2 md:pb-safe sm:px-6">
       <div className="mx-auto max-w-3xl">
         {(fileError || voiceError) && (
           <p role="alert" className="mb-2 px-2 text-xs text-danger">
@@ -439,6 +443,38 @@ export function Composer({
                 </button>
               )}
 
+              {/* Compact NEXORA Auto response-mode selector */}
+              <div
+                role="group"
+                aria-label="Response depth"
+                className="ml-0.5 inline-flex items-center rounded-lg border border-line bg-subtle p-0.5"
+              >
+                {(
+                  [
+                    { id: 'auto', label: 'Auto' },
+                    { id: 'quick', label: 'Quick' },
+                    { id: 'detailed', label: 'Detailed' },
+                  ] as const
+                ).map((opt) => {
+                  const active = responseMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onChangeResponseMode(opt.id)}
+                      aria-pressed={active}
+                      className={`min-h-[30px] rounded-md px-2 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-elevated text-accent shadow-xs'
+                          : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
               {/* Overflow menu for less-frequent options (Language & Auto-read) */}
               <div className="relative" ref={optionsRef}>
                 <button
@@ -503,6 +539,10 @@ export function Composer({
                         </span>
                       </button>
                     )}
+
+                    <p className="border-t border-line pt-2 text-[11px] leading-relaxed text-ink-subtle">
+                      Attachments: PDF, DOCX, TXT, MD, CSV, JSON, PNG, JPG, WEBP · max 8 MB.
+                    </p>
                   </div>
                 )}
               </div>

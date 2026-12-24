@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none" role="img" aria-label="Nexora Link app icon">
+  <rect width="64" height="64" rx="15" fill="#28665F"/>
+  <g transform="translate(10.24 10.24) scale(0.68)">
+    <path d="M9 54V10H19.5L39.5 54H29.5L18.5 29.8V54Z" fill="#FFFFFF"/>
+    <path d="M55 10V54H44.5L24.5 10H34.5L45.5 34.2V10Z" fill="#FFFFFF"/>
+  </g>
+</svg>

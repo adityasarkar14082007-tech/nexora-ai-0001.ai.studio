@@ -30,6 +30,10 @@ export interface StoredSynthesisMeta {
   succeededCount: number;
   totalCount: number;
   note?: string;
+  taskType?: string;
+  taskLabel?: string;
+  responseMode?: 'auto' | 'quick' | 'detailed';
+  usedUrlContext?: boolean;
 }
 
 export const users = pgTable('users', {

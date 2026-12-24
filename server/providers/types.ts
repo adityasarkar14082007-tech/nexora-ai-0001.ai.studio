@@ -8,6 +8,20 @@ export type GeminiSelection =
   | 'gemini-helium'
   | 'gemini-4-hydrogen';
 
+export type ResponseMode = 'auto' | 'quick' | 'detailed';
+
+export type TaskType =
+  | 'general'
+  | 'explanation'
+  | 'study'
+  | 'research'
+  | 'document'
+  | 'writing'
+  | 'comparison'
+  | 'planning'
+  | 'coding'
+  | 'brainstorming';
+
 export type AssistantModeId =
   | 'general'
   | 'assignment'
@@ -56,6 +70,9 @@ export interface RouteDecision {
   useUrlContext: boolean;
   reason: string;
   label: string;
+  taskType: TaskType;
+  taskLabel: string;
+  responseMode: ResponseMode;
 }
 
 export interface ProviderResponse {
@@ -77,6 +94,9 @@ export interface GeminiRunResult {
   modelId: string;
   routeLabel: string;
   routeReason: string;
+  taskType: TaskType;
+  taskLabel: string;
+  responseMode: ResponseMode;
   status: ProviderResponse['status'];
   sources: string[];
   latencyMs: number;

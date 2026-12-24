@@ -1,21 +1,22 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
+  ArrowLeft,
   Bell,
   BookOpen,
   Bookmark,
   Calculator,
   Check,
-  ChevronDown,
-  Code2,
+  Compass,
   Copy,
   Download,
   ExternalLink,
   FileText,
-  LayoutDashboard,
-  Menu,
+  Lightbulb,
+  MoreHorizontal,
   Palette,
   PanelLeft,
+  Plus,
   RotateCcw,
   Settings,
   Square,
@@ -29,23 +30,35 @@ import type {
   ModelsCatalog,
   PendingAttachment,
   Project,
+  ResponseMode,
   StudyStats,
+  TaskType,
   ToolDefinition,
+  ToolId,
   UserPreferences,
 } from './types.ts';
 import { useTheme } from './hooks/useTheme.ts';
 import { useVoiceLanguage } from './hooks/useVoiceLanguage.ts';
 import { Sidebar } from './components/Sidebar.tsx';
+import { MobileNav, type PrimaryArea } from './components/MobileNav.tsx';
 import { Composer } from './components/Composer.tsx';
 import { MarkdownContent } from './components/MarkdownContent.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { ModelSettingsModal } from './components/ModelSettingsModal.tsx';
-import { ProjectsModal } from './components/ProjectsModal.tsx';
 import { BrandMark } from './components/BrandMark.tsx';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton.tsx';
 
 const ToolHub = lazy(() =>
   import('./components/ToolHub.tsx').then((m) => ({ default: m.ToolHub })),
+);
+const ToolboxHub = lazy(() =>
+  import('./components/ToolboxHub.tsx').then((m) => ({ default: m.ToolboxHub })),
+);
+const WorkspaceHub = lazy(() =>
+  import('./components/WorkspaceHub.tsx').then((m) => ({ default: m.WorkspaceHub })),
+);
+const HistoryView = lazy(() =>
+  import('./components/HistoryView.tsx').then((m) => ({ default: m.HistoryView })),
 );
 const StudyMode = lazy(() =>
   import('./components/StudyMode.tsx').then((m) => ({ default: m.StudyMode })),
@@ -65,8 +78,8 @@ const CodeLab = lazy(() =>
 const UtilitiesHub = lazy(() =>
   import('./components/UtilitiesHub.tsx').then((m) => ({ default: m.UtilitiesHub })),
 );
-const BookmarksModal = lazy(() =>
-  import('./components/BookmarksModal.tsx').then((m) => ({ default: m.BookmarksModal })),
+const LogoPreviewPage = lazy(() =>
+  import('./components/LogoPreviewPage.tsx').then((m) => ({ default: m.LogoPreviewPage })),
 );
 
 function WorkspaceFallback() {
@@ -121,11 +134,55 @@ function formatModelName(modelId?: string | null): string {
   return 'Gemini';
 }
 
-const FOLLOW_UP_ACTIONS: Array<{ label: string; prompt: string }> = [
-  { label: 'Simplify further', prompt: 'Explain your previous answer in simpler everyday words with no jargon.' },
-  { label: 'Give an example', prompt: 'Give one clear real-world example to illustrate your previous answer.' },
-  { label: 'Quiz me', prompt: 'Ask me 3 short exam-style practice questions based on your previous answer.' },
-];
+function getContextualActions(
+  taskType?: TaskType,
+): Array<{ label: string; prompt: string }> {
+  switch (taskType) {
+    case 'study':
+    case 'explanation':
+      return [
+        { label: 'Explain simply', prompt: 'Explain your previous answer in simpler everyday words.' },
+        { label: 'Give an example', prompt: 'Give one clear real-world example illustrating your previous answer.' },
+        { label: 'Create quiz', prompt: 'Create 4 short exam-style practice questions with answers based on your previous answer.' },
+      ];
+    case 'document':
+      return [
+        { label: 'Create notes', prompt: 'Turn your previous answer into concise revision notes with key takeaways.' },
+        { label: 'Shorten', prompt: 'Shorten your previous answer into 5 tight bullet points.' },
+        { label: 'Create quiz', prompt: 'Create 4 practice questions based strictly on the document facts above.' },
+      ];
+    case 'coding':
+      return [
+        { label: 'Explain simply', prompt: 'Explain the key logic of the previous code simply, step by step.' },
+        { label: 'Give an example', prompt: 'Show a clean sample input and expected output for the previous code.' },
+        { label: 'Continue', prompt: 'Point out edge cases and suggest improvements for the previous solution.' },
+      ];
+    case 'research':
+    case 'comparison':
+      return [
+        { label: 'Shorten', prompt: 'Summarize the key takeaway from your previous answer in 4 bullets.' },
+        { label: 'Create notes', prompt: 'Convert the main points above into clean structured notes.' },
+        { label: 'Continue', prompt: 'What important trade-offs or open questions should I check next?' },
+      ];
+    case 'writing':
+      return [
+        { label: 'Shorten', prompt: 'Make the previous draft more concise while keeping the core message.' },
+        { label: 'Continue', prompt: 'Refine the tone to sound clearer and more natural.' },
+      ];
+    case 'planning':
+    case 'brainstorming':
+      return [
+        { label: 'Shorten', prompt: 'Narrow this down to the top 3 highest-impact steps or ideas.' },
+        { label: 'Continue', prompt: 'Turn the best option into a concrete step-by-step action checklist.' },
+      ];
+    default:
+      return [
+        { label: 'Explain simply', prompt: 'Explain your previous answer in simpler words.' },
+        { label: 'Shorten', prompt: 'Summarize your previous answer briefly.' },
+        { label: 'Give an example', prompt: 'Give one concrete example of your previous answer.' },
+      ];
+  }
+}
 
 function getDomainLabel(url: string): string {
   try {
@@ -243,46 +300,6 @@ function AnswerActions({
         <span>{copied ? 'Copied' : 'Copy'}</span>
       </button>
 
-      {speechSupported && (
-        <>
-          <button
-            type="button"
-            onClick={() =>
-              isSpeaking ? onStop() : onSpeak(msgSpeechId, message.content)
-            }
-            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2 text-xs text-ink-muted hover:bg-hover hover:text-ink transition-colors"
-          >
-            {isSpeaking ? <Square className="h-3 w-3" /> : <Volume2 className="h-3.5 w-3.5" />}
-            <span>{isSpeaking ? 'Stop' : canReplay ? 'Replay' : 'Listen'}</span>
-          </button>
-
-          {isSpeaking && (
-            <button
-              type="button"
-              onClick={() => onSpeak(msgSpeechId, message.content)}
-              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2 text-xs text-ink-muted hover:bg-hover hover:text-ink transition-colors"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>Replay</span>
-            </button>
-          )}
-        </>
-      )}
-
-      <button
-        type="button"
-        onClick={onToggleBookmark}
-        aria-pressed={isBookmarked}
-        className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2 text-xs transition-colors ${
-          isBookmarked
-            ? 'font-medium text-ink bg-subtle'
-            : 'text-ink-muted hover:bg-hover hover:text-ink'
-        }`}
-      >
-        <Bookmark className={`h-3.5 w-3.5 ${isBookmarked ? 'fill-current' : ''}`} />
-        <span>{isBookmarked ? 'Saved' : 'Save'}</span>
-      </button>
-
       {showRetry && onRetry && (
         <button
           type="button"
@@ -294,23 +311,53 @@ function AnswerActions({
         </button>
       )}
 
+      <button
+        type="button"
+        onClick={onToggleBookmark}
+        aria-pressed={isBookmarked}
+        className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2 text-xs transition-colors ${
+          isBookmarked
+            ? 'font-medium text-accent bg-accent-soft'
+            : 'text-ink-muted hover:bg-hover hover:text-ink'
+        }`}
+      >
+        <Bookmark className={`h-3.5 w-3.5 ${isBookmarked ? 'fill-current' : ''}`} />
+        <span>{isBookmarked ? 'Saved' : 'Save'}</span>
+      </button>
+
+      {/* Secondary actions grouped cleanly inside overflow menu */}
       <div className="relative" ref={exportRef}>
         <button
           type="button"
           onClick={() => setExportOpen((v) => !v)}
           aria-expanded={exportOpen}
+          aria-label="More actions"
           className="inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2 text-xs text-ink-muted hover:bg-hover hover:text-ink transition-colors"
         >
-          <Download className="h-3.5 w-3.5" />
-          <span>Export</span>
-          <ChevronDown className={`h-3 w-3 transition-transform ${exportOpen ? 'rotate-180' : ''}`} />
+          <MoreHorizontal className="h-3.5 w-3.5" />
+          <span>More</span>
         </button>
 
         {exportOpen && (
           <div
             role="menu"
-            className="nexora-enter absolute left-0 bottom-full z-20 mb-1.5 min-w-[140px] rounded-xl border border-line bg-elevated p-1"
+            className="nexora-enter absolute left-0 bottom-full z-20 mb-1.5 min-w-[164px] rounded-xl border border-line bg-elevated p-1 shadow-sm"
           >
+            {speechSupported && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  if (isSpeaking) onStop();
+                  else onSpeak(msgSpeechId, message.content);
+                  setExportOpen(false);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-muted hover:bg-hover hover:text-ink transition-colors"
+              >
+                {isSpeaking ? <Square className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                <span>{isSpeaking ? 'Stop audio' : canReplay ? 'Replay audio' : 'Listen'}</span>
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"
@@ -321,7 +368,7 @@ function AnswerActions({
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-muted hover:bg-hover hover:text-ink transition-colors"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>Plain text (.txt)</span>
+              <span>Export TXT (.txt)</span>
             </button>
             <button
               type="button"
@@ -333,7 +380,7 @@ function AnswerActions({
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-muted hover:bg-hover hover:text-ink transition-colors"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>Markdown (.md)</span>
+              <span>Export Markdown (.md)</span>
             </button>
             <button
               type="button"
@@ -345,7 +392,7 @@ function AnswerActions({
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-muted hover:bg-hover hover:text-ink transition-colors"
             >
               <FileText className="h-3.5 w-3.5" />
-              <span>PDF (.pdf)</span>
+              <span>Export PDF (.pdf)</span>
             </button>
             <button
               type="button"
@@ -357,7 +404,7 @@ function AnswerActions({
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-muted hover:bg-hover hover:text-ink transition-colors"
             >
               <FileText className="h-3.5 w-3.5" />
-              <span>Word (.docx)</span>
+              <span>Export Word (.docx)</span>
             </button>
           </div>
         )}
@@ -404,7 +451,11 @@ export default function App() {
 
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [sending, setSending] = useState(false);
-  const [streamStatus, setStreamStatus] = useState<{ label: string; reason: string } | null>(null);
+  const [streamStatus, setStreamStatus] = useState<{
+    label: string;
+    reason: string;
+    taskLabel?: string;
+  } | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [quotaNote, setQuotaNote] = useState<string | null>(null);
   const [lastSubmission, setLastSubmission] = useState<{
@@ -412,7 +463,16 @@ export default function App() {
     attachment: PendingAttachment | null;
   } | null>(null);
 
-  const [sidebarOpenMobile, setSidebarOpenMobile] = useState(false);
+  const [responseMode, setResponseMode] = useState<ResponseMode>(() => {
+    try {
+      const saved = window.localStorage.getItem('nexora-response-mode');
+      if (saved === 'quick' || saved === 'detailed' || saved === 'auto') return saved;
+    } catch {
+      // Ignore storage errors
+    }
+    return 'auto';
+  });
+  const [initialToolId, setInitialToolId] = useState<ToolId | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem('nexora-sidebar-collapsed') === '1';
@@ -421,10 +481,52 @@ export default function App() {
     }
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [projectsOpen, setProjectsOpen] = useState(false);
-  const [bookmarksOpen, setBookmarksOpen] = useState(false);
   const [chatWorkspace, setChatWorkspace] = useState<ChatWorkspaceState>(DEFAULT_CHAT_WORKSPACE);
-  const [activeView, setActiveView] = useState<'chat' | 'tools' | 'study' | 'docs' | 'career' | 'planner' | 'code' | 'utilities'>('chat');
+  const [activeView, setActiveView] = useState<
+    | 'chat'
+    | 'workspace'
+    | 'toolbox'
+    | 'history'
+    | 'tools'
+    | 'study'
+    | 'docs'
+    | 'career'
+    | 'planner'
+    | 'code'
+    | 'utilities'
+  >('chat');
+
+  const handleChangeResponseMode = (next: ResponseMode) => {
+    setResponseMode(next);
+    try {
+      window.localStorage.setItem('nexora-response-mode', next);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const activeArea: PrimaryArea =
+    activeView === 'workspace' || activeView === 'planner'
+      ? 'workspace'
+      : activeView === 'history'
+        ? 'history'
+        : activeView === 'toolbox' ||
+            activeView === 'tools' ||
+            activeView === 'study' ||
+            activeView === 'docs' ||
+            activeView === 'career' ||
+            activeView === 'code' ||
+            activeView === 'utilities'
+          ? 'toolbox'
+          : 'chat';
+
+  const handleSelectArea = (area: PrimaryArea) => {
+    setErrorBanner(null);
+    if (area === 'toolbox') {
+      setInitialToolId(null);
+    }
+    setActiveView(area);
+  };
 
   const toggleDesktopSidebar = () => {
     setSidebarCollapsed((prev) => {
@@ -447,6 +549,38 @@ export default function App() {
     setStreamStatus(null);
   };
   const [guestUtilitiesOpen, setGuestUtilitiesOpen] = useState(false);
+  const [logoPreviewOpen, setLogoPreviewOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('preview') === 'logos' || window.location.hash === '#logo-preview';
+    } catch {
+      return false;
+    }
+  });
+
+  const openLogoPreview = () => {
+    setLogoPreviewOpen(true);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('preview', 'logos');
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Ignore history API errors
+    }
+  };
+
+  const closeLogoPreview = () => {
+    setLogoPreviewOpen(false);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('preview');
+      if (url.hash === '#logo-preview') url.hash = '';
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Ignore history API errors
+    }
+  };
   const [toolsCatalog, setToolsCatalog] = useState<ToolDefinition[]>([]);
   const [loadingTools, setLoadingTools] = useState(true);
   const [localReminders, setLocalReminders] = useState<LocalReminder[]>([]);
@@ -822,6 +956,44 @@ export default function App() {
     setActiveMode(data.project.mode);
   };
 
+  const handleUpdateProject = async (
+    projectId: number,
+    input: { name: string; description: string; mode: AssistantModeId },
+  ) => {
+    const res = await authFetch(`/api/projects/${projectId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(err.error || 'Unable to update workspace.');
+    }
+    const data = (await res.json()) as { project: Project };
+    setProjects((prev) => prev.map((p) => (p.id === projectId ? data.project : p)));
+  };
+
+  const handleMoveConversationToProject = async (
+    conversationId: number,
+    projectId: number | null,
+  ) => {
+    const res = await authFetch(`/api/conversations/${conversationId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ projectId }),
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
+      setErrorBanner(err.error || 'Could not move conversation.');
+      throw new Error(err.error || 'Could not move conversation.');
+    }
+    setConversations((prev) => {
+      const next = prev.map((c) =>
+        c.id === conversationId ? { ...c, projectId } : c,
+      );
+      void saveChatWorkspaceKey('cachedConversations', next);
+      return next;
+    });
+  };
+
   const handleDeleteProject = async (projectId: number) => {
     try {
       const res = await authFetch(`/api/projects/${projectId}`, { method: 'DELETE' });
@@ -876,6 +1048,7 @@ export default function App() {
       attachment,
       geminiModel: preferences.geminiModel ?? 'auto',
       responseLanguage: language,
+      responseMode,
     });
 
     try {
@@ -907,6 +1080,9 @@ export default function App() {
         let failedInStream = false;
 
         let activeModelId = '';
+        let activeTaskType: TaskType | undefined;
+        let activeTaskLabel: string | undefined;
+        let activeResponseMode: ResponseMode | undefined = responseMode;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -938,9 +1114,24 @@ export default function App() {
 
             if (eventName === 'route') {
               activeModelId = String(eventData['modelId'] ?? '');
+              activeTaskType =
+                typeof eventData['taskType'] === 'string'
+                  ? (eventData['taskType'] as TaskType)
+                  : activeTaskType;
+              activeTaskLabel =
+                typeof eventData['taskLabel'] === 'string'
+                  ? eventData['taskLabel']
+                  : activeTaskLabel;
+              activeResponseMode =
+                eventData['responseMode'] === 'auto' ||
+                eventData['responseMode'] === 'quick' ||
+                eventData['responseMode'] === 'detailed'
+                  ? eventData['responseMode']
+                  : activeResponseMode;
               setStreamStatus({
                 label: String(eventData['label'] ?? 'Gemini'),
                 reason: String(eventData['reason'] ?? ''),
+                taskLabel: activeTaskLabel,
               });
             } else if (eventName === 'delta') {
               const text = typeof eventData['text'] === 'string' ? eventData['text'] : '';
@@ -948,6 +1139,9 @@ export default function App() {
                 streamedText += text;
                 const snapshot = streamedText;
                 const metaModel = activeModelId || undefined;
+                const metaTaskType = activeTaskType;
+                const metaTaskLabel = activeTaskLabel;
+                const metaResponseMode = activeResponseMode;
                 setMessages((prev) => {
                   const exists = prev.some((m) => m.id === tempAssistantId);
                   if (!exists) {
@@ -961,6 +1155,9 @@ export default function App() {
                         synthesisMeta: {
                           managerProvider: 'gemini',
                           managerModel: metaModel,
+                          taskType: metaTaskType,
+                          taskLabel: metaTaskLabel,
+                          responseMode: metaResponseMode,
                         },
                         createdAt: new Date().toISOString(),
                       },
@@ -974,6 +1171,9 @@ export default function App() {
                           synthesisMeta: {
                             managerProvider: 'gemini',
                             managerModel: metaModel,
+                            taskType: metaTaskType,
+                            taskLabel: metaTaskLabel,
+                            responseMode: metaResponseMode,
                           },
                         }
                       : m,
@@ -1163,6 +1363,14 @@ export default function App() {
   const activeThemeLabel =
     themePresets.find((t) => t.id === theme)?.label ?? 'Paper';
 
+  if (logoPreviewOpen) {
+    return (
+      <Suspense fallback={<WorkspaceFallback />}>
+        <LogoPreviewPage onBack={closeLogoPreview} />
+      </Suspense>
+    );
+  }
+
   if (!authReady) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 bg-canvas">
@@ -1239,6 +1447,13 @@ export default function App() {
             </span>
           </span>
           <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={openLogoPreview}
+              className="flex h-9 items-center rounded-lg border border-line bg-elevated px-3 text-xs font-medium text-ink-muted hover:bg-hover hover:text-ink transition-colors whitespace-nowrap shrink-0"
+            >
+              Logo preview
+            </button>
             <button
               type="button"
               onClick={() => setGuestUtilitiesOpen(true)}
@@ -1343,95 +1558,113 @@ export default function App() {
   const displayName = resolveDisplayName(savedDisplayName, user.displayName, user.email);
 
   return (
-    <div className="flex h-full w-full overflow-hidden bg-canvas text-ink">
+    <div className="flex h-full w-full overflow-hidden bg-canvas text-ink pb-[calc(56px+env(safe-area-inset-bottom))] md:pb-0">
       <Sidebar
-        openMobile={sidebarOpenMobile}
-        onCloseMobile={() => setSidebarOpenMobile(false)}
         collapsedDesktop={sidebarCollapsed}
         onToggleCollapseDesktop={toggleDesktopSidebar}
-        modes={modes}
-        activeMode={activeMode}
-        onSelectMode={(m) => {
-          setActiveMode(m);
-          setErrorBanner(null);
-        }}
+        activeArea={activeArea}
+        onSelectArea={handleSelectArea}
+        onNewChat={handleNewChat}
         conversations={conversations}
         activeConversationId={activeConversationId}
         onSelectConversation={(id) => void handleSelectConversation(id)}
-        onNewChat={handleNewChat}
-        onDeleteConversation={(id) => void handleDeleteConversation(id)}
-        onRenameConversation={handleRenameConversation}
         pinnedIds={chatWorkspace.pinnedIds}
-        onTogglePin={handleTogglePin}
-        folders={chatWorkspace.folders}
-        folderMap={chatWorkspace.folderMap}
-        onCreateFolder={handleCreateFolder}
-        onDeleteFolder={handleDeleteFolder}
-        onAssignFolder={handleAssignFolder}
-        cachedMessages={chatWorkspace.cachedMessages}
-        bookmarksCount={chatWorkspace.bookmarks.length}
-        onOpenBookmarks={() => setBookmarksOpen(true)}
         projects={projects}
         activeProjectId={activeProjectId}
-        onOpenProjects={() => setProjectsOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         userEmail={user.email ?? 'Signed-in user'}
         userName={displayName || null}
         onUpdateName={handleUpdateName}
-        theme={theme}
-        themePresets={themePresets}
-        onSelectTheme={setTheme}
-        language={language}
-        languages={voiceLanguages}
-        onSelectLanguage={setLanguage}
         onSignOut={() => void handleSignOut()}
-        activeView={activeView}
-        onSelectView={setActiveView}
       />
 
       <div className="flex min-w-0 flex-1 flex-col bg-canvas">
-        {/* Compact sticky top header (52px — well within 15% mobile cap) */}
-        <header className="flex h-[52px] shrink-0 items-center justify-between gap-4 border-b border-line bg-canvas px-3 pt-safe sm:px-5">
+        {/* Compact sticky top header */}
+        <header className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-line bg-canvas px-3 pt-safe sm:px-5">
           <div className="flex min-w-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setSidebarOpenMobile(true)}
-              aria-label="Open menu"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-ink-muted hover:bg-hover md:hidden"
-            >
-              <Menu className="h-5 w-5" />
-            </button>
-            <button
-              type="button"
-              onClick={toggleDesktopSidebar}
-              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              className="hidden md:flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-muted hover:bg-hover hover:text-ink transition-colors"
-            >
-              <PanelLeft className="h-4 w-4" />
-            </button>
+            {sidebarCollapsed && (
+              <button
+                type="button"
+                onClick={toggleDesktopSidebar}
+                aria-label="Expand sidebar"
+                title="Expand sidebar"
+                className="hidden md:flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-muted hover:bg-hover hover:text-ink transition-colors"
+              >
+                <PanelLeft className="h-4 w-4" />
+              </button>
+            )}
+            {(activeView === 'tools' ||
+              activeView === 'study' ||
+              activeView === 'docs' ||
+              activeView === 'career' ||
+              activeView === 'code' ||
+              activeView === 'utilities') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setInitialToolId(null);
+                  setActiveView('toolbox');
+                }}
+                aria-label="Back to Toolbox"
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-medium text-ink-muted hover:bg-hover hover:text-ink transition-colors whitespace-nowrap"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Toolbox</span>
+              </button>
+            )}
+            {activeView === 'planner' && (
+              <button
+                type="button"
+                onClick={() => setActiveView('workspace')}
+                aria-label="Back to Workspace"
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-medium text-ink-muted hover:bg-hover hover:text-ink transition-colors whitespace-nowrap"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Workspace</span>
+              </button>
+            )}
+            <span className="md:hidden shrink-0">
+              <BrandMark className="h-5 w-5" />
+            </span>
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold text-ink">
-                {activeView === 'tools'
-                  ? 'Tool Hub'
-                  : activeView === 'study'
-                    ? 'Study Mode'
-                    : activeView === 'docs'
-                      ? 'PDF & Docs'
-                      : activeView === 'career'
-                        ? 'Career Prep'
-                        : activeView === 'planner'
-                          ? 'Planner'
-                          : activeView === 'code'
-                            ? 'Code Lab'
-                            : activeView === 'utilities'
-                              ? 'Utilities'
-                              : activeConversation?.title || currentMode.label}
+                {activeView === 'workspace'
+                  ? 'Workspace'
+                  : activeView === 'toolbox'
+                    ? 'Toolbox'
+                    : activeView === 'history'
+                      ? 'History'
+                      : activeView === 'tools'
+                        ? 'AI Tools'
+                        : activeView === 'study'
+                          ? 'Study Mode'
+                          : activeView === 'docs'
+                            ? 'PDF & Docs'
+                            : activeView === 'career'
+                              ? 'Career Prep'
+                              : activeView === 'planner'
+                                ? 'Planner & Notes'
+                                : activeView === 'code'
+                                  ? 'Code Lab'
+                                  : activeView === 'utilities'
+                                    ? 'Everyday Utilities'
+                                    : activeConversation?.title || 'NEXORA AI'}
               </div>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {activeView === 'chat' && (
+              <button
+                type="button"
+                onClick={handleNewChat}
+                aria-label="New chat"
+                title="New chat"
+                className="flex md:hidden h-9 w-9 items-center justify-center rounded-lg border border-line bg-elevated text-ink-muted hover:bg-hover hover:text-ink transition-colors"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+            )}
             {activeView === 'chat' && messages.length > 0 && (
               <div className="hidden sm:flex items-center gap-1">
                 <button
@@ -1464,25 +1697,27 @@ export default function App() {
                 </button>
               </div>
             )}
-            {catalog && activeView === 'chat' && (
-              <span className="hidden text-xs text-ink-subtle lg:inline whitespace-nowrap">
-                {activeModelLabel}
-              </span>
-            )}
+            <button
+              type="button"
+              onClick={openLogoPreview}
+              className="flex h-9 items-center rounded-lg border border-line bg-elevated px-2.5 text-xs font-medium text-ink-muted hover:bg-hover hover:text-ink transition-colors whitespace-nowrap shrink-0"
+            >
+              Logo preview
+            </button>
             <button
               type="button"
               onClick={cycleTheme}
               aria-label={`Theme: ${activeThemeLabel}. Tap to change theme.`}
-              className="flex h-9 items-center gap-1.5 rounded-lg border border-line bg-elevated px-2.5 text-xs font-medium text-ink hover:bg-hover transition-colors whitespace-nowrap shrink-0"
+              className="hidden sm:flex h-9 items-center gap-1.5 rounded-lg border border-line bg-elevated px-2.5 text-xs font-medium text-ink-muted hover:bg-hover hover:text-ink transition-colors whitespace-nowrap shrink-0"
             >
               <Palette className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{activeThemeLabel}</span>
+              <span>{activeThemeLabel}</span>
             </button>
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
               aria-label="Settings"
-              className="flex h-9 items-center gap-1.5 rounded-lg border border-line bg-elevated px-2.5 text-xs font-medium text-ink hover:bg-hover transition-colors whitespace-nowrap shrink-0"
+              className="flex h-9 w-9 sm:w-auto items-center justify-center gap-1.5 rounded-lg border border-line bg-elevated sm:px-2.5 text-xs font-medium text-ink-muted hover:bg-hover hover:text-ink transition-colors whitespace-nowrap shrink-0"
             >
               <Settings className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Settings</span>
@@ -1535,20 +1770,103 @@ export default function App() {
           );
         })()}
 
-        {activeView === 'tools' ? (
-          <main className="flex-1 overflow-y-auto">
-            <ErrorBoundary resetKey="tools" label="Tool Hub">
+        {activeView === 'workspace' ? (
+          <main className="min-h-0 flex-1 overflow-y-auto">
+            <ErrorBoundary resetKey="workspace" label="Workspace">
+              <Suspense fallback={<WorkspaceFallback />}>
+                <WorkspaceHub
+                  projects={projects}
+                  conversations={conversations}
+                  modes={modes}
+                  activeProjectId={activeProjectId}
+                  onSelectProjectFilter={setActiveProjectId}
+                  onStartChatInProject={(projectId, mode) => {
+                    setActiveProjectId(projectId);
+                    setActiveMode(mode);
+                    handleNewChat();
+                    setActiveView('chat');
+                  }}
+                  onOpenConversation={(id) => {
+                    setActiveView('chat');
+                    void handleSelectConversation(id);
+                  }}
+                  onCreateProject={handleCreateProject}
+                  onUpdateProject={handleUpdateProject}
+                  onDeleteProject={handleDeleteProject}
+                  onMoveConversationToProject={handleMoveConversationToProject}
+                  onOpenPlanner={() => setActiveView('planner')}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          </main>
+        ) : activeView === 'toolbox' ? (
+          <main className="min-h-0 flex-1 overflow-y-auto">
+            <ErrorBoundary resetKey="toolbox" label="Toolbox">
+              <Suspense fallback={<WorkspaceFallback />}>
+                <ToolboxHub
+                  tools={toolsCatalog}
+                  onOpenTool={(toolId) => {
+                    setInitialToolId(toolId);
+                    setActiveView('tools');
+                  }}
+                  onOpenView={(view) => setActiveView(view)}
+                  onStartResearchChat={() => {
+                    setActiveMode('research');
+                    handleChangeResponseMode('detailed');
+                    handleNewChat();
+                    setActiveView('chat');
+                  }}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          </main>
+        ) : activeView === 'history' ? (
+          <main className="min-h-0 flex-1 overflow-y-auto">
+            <ErrorBoundary resetKey="history" label="History">
+              <Suspense fallback={<WorkspaceFallback />}>
+                <HistoryView
+                  conversations={conversations}
+                  projects={projects}
+                  cachedMessages={chatWorkspace.cachedMessages}
+                  pinnedIds={chatWorkspace.pinnedIds}
+                  folders={chatWorkspace.folders}
+                  folderMap={chatWorkspace.folderMap}
+                  bookmarks={chatWorkspace.bookmarks}
+                  onOpenConversation={(id) => {
+                    setActiveView('chat');
+                    void handleSelectConversation(id);
+                  }}
+                  onRenameConversation={handleRenameConversation}
+                  onDeleteConversation={handleDeleteConversation}
+                  onTogglePin={handleTogglePin}
+                  onCreateFolder={handleCreateFolder}
+                  onDeleteFolder={handleDeleteFolder}
+                  onAssignFolder={handleAssignFolder}
+                  onMoveConversationToProject={handleMoveConversationToProject}
+                  onRemoveBookmark={handleRemoveBookmark}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          </main>
+        ) : activeView === 'tools' ? (
+          <main className="min-h-0 flex-1 overflow-y-auto">
+            <ErrorBoundary resetKey="tools" label="AI Tools">
               <Suspense fallback={<WorkspaceFallback />}>
                 <ToolHub
                   tools={toolsCatalog}
                   loadingTools={loadingTools}
+                  initialToolId={initialToolId}
+                  onBackToToolbox={() => {
+                    setInitialToolId(null);
+                    setActiveView('toolbox');
+                  }}
                   onQuotaUpdate={setQuotaNote}
                 />
               </Suspense>
             </ErrorBoundary>
           </main>
         ) : activeView === 'study' ? (
-          <main className="flex-1 overflow-y-auto">
+          <main className="min-h-0 flex-1 overflow-y-auto">
             <ErrorBoundary resetKey="study" label="Study Mode">
               <Suspense fallback={<WorkspaceFallback />}>
                 <StudyMode responseLanguage={language} onQuotaUpdate={setQuotaNote} />
@@ -1602,7 +1920,7 @@ export default function App() {
         ) : (
         <>
         {/* Scrollable Message Canvas */}
-        <main className="flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+        <main className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
           <div className="mx-auto max-w-3xl">
             {errorBanner && (
               <div
@@ -1630,40 +1948,107 @@ export default function App() {
                 <div className="h-4 w-2/3 rounded bg-subtle" />
               </div>
             ) : messages.length === 0 ? (
-              <div className="nexora-enter flex min-h-[54vh] flex-col items-center justify-center py-8 text-center">
+              <div className="nexora-enter mx-auto flex min-h-[52vh] max-w-xl flex-col items-center justify-center py-8 text-center">
                 <BrandMark className="mb-5 h-10 w-10" />
                 <h1
                   className="text-2xl font-semibold tracking-tight text-ink sm:text-[2rem] sm:leading-tight"
                   style={{ textWrap: 'balance' }}
                 >
-                  What can I help you with?
+                  What would you like to work on?
                 </h1>
-                <p className="mt-2.5 max-w-md text-[15px] leading-relaxed text-ink-muted">
-                  Ask anything, explore tools, or start a new conversation.
+                <p className="mt-2 text-xs text-ink-subtle">
+                  {activeModelId === 'auto'
+                    ? 'Auto · adapts depth and routing to each question'
+                    : `${activeModelLabel} · ${responseMode === 'quick' ? 'Quick' : responseMode === 'detailed' ? 'Detailed' : 'Auto'} mode`}
                 </p>
 
-                {/* Focused quick actions mapped strictly to existing features */}
+                {/* 4 starting shortcuts (no starter prompt cards) */}
                 <div className="mt-7 flex flex-wrap items-center justify-center gap-2">
                   {[
-                    { id: 'tools' as const, label: 'Tool Hub', icon: LayoutDashboard },
-                    { id: 'study' as const, label: 'Study Mode', icon: BookOpen },
-                    { id: 'docs' as const, label: 'PDF & Docs', icon: FileText },
-                    { id: 'code' as const, label: 'Code Lab', icon: Code2 },
+                    {
+                      id: 'study',
+                      label: 'Study',
+                      icon: BookOpen,
+                      active: activeMode === 'assignment',
+                      onClick: () => {
+                        setActiveMode('assignment');
+                        handleChangeResponseMode('auto');
+                      },
+                    },
+                    {
+                      id: 'research',
+                      label: 'Research',
+                      icon: Compass,
+                      active: activeMode === 'research',
+                      onClick: () => {
+                        setActiveMode('research');
+                        handleChangeResponseMode('detailed');
+                      },
+                    },
+                    {
+                      id: 'documents',
+                      label: 'Documents',
+                      icon: FileText,
+                      active: false,
+                      onClick: () => setActiveView('docs'),
+                    },
+                    {
+                      id: 'brainstorm',
+                      label: 'Brainstorm',
+                      icon: Lightbulb,
+                      active: false,
+                      onClick: () => {
+                        setActiveMode('general');
+                        handleChangeResponseMode('auto');
+                      },
+                    },
                   ].map((item) => {
                     const Icon = item.icon;
                     return (
                       <button
                         key={item.id}
                         type="button"
-                        onClick={() => setActiveView(item.id)}
-                        className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-line bg-elevated px-3.5 text-xs font-medium text-ink-muted hover:border-line-strong hover:text-ink transition-colors whitespace-nowrap shrink-0"
+                        onClick={item.onClick}
+                        className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl border px-3.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                          item.active
+                            ? 'border-accent bg-accent-soft text-accent'
+                            : 'border-line bg-elevated text-ink-muted hover:border-line-strong hover:text-ink'
+                        }`}
                       >
-                        <Icon className="h-3.5 w-3.5 text-ink-subtle" />
+                        <Icon className="h-3.5 w-3.5 shrink-0" />
                         <span>{item.label}</span>
                       </button>
                     );
                   })}
                 </div>
+
+                {conversations.length > 0 && (
+                  <div className="mt-10 w-full max-w-md border-t border-line pt-5 text-left">
+                    <div className="mb-2 flex items-center justify-between text-xs font-medium text-ink-subtle">
+                      <span>Recent conversations</span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveView('history')}
+                        className="text-ink-muted hover:text-accent transition-colors"
+                      >
+                        View all
+                      </button>
+                    </div>
+                    <ul className="divide-y divide-line">
+                      {conversations.slice(0, 4).map((c) => (
+                        <li key={c.id}>
+                          <button
+                            type="button"
+                            onClick={() => void handleSelectConversation(c.id)}
+                            className="flex w-full items-center justify-between gap-3 py-2.5 text-left text-sm text-ink-muted hover:text-ink transition-colors"
+                          >
+                            <span className="truncate">{c.title}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="space-y-8">
@@ -1692,12 +2077,20 @@ export default function App() {
 
                   const safeSources = (msg.synthesisMeta?.sources ?? []).filter(isSafeUrl);
                   const modelDisplay = formatModelName(msg.synthesisMeta?.managerModel);
+                  const taskLabel = msg.synthesisMeta?.taskLabel;
+                  const taskType = msg.synthesisMeta?.taskType;
                   const isStreamingMsg = msg.id < 0;
 
                   return (
                     <article key={msg.id} className="border-b border-line pb-7 last:border-b-0">
                       <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-subtle">
                         <span className="font-semibold tracking-tight text-ink">NEXORA AI</span>
+                        {taskLabel && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-accent font-medium">{taskLabel}</span>
+                          </>
+                        )}
                         <span aria-hidden="true">·</span>
                         <span>{modelDisplay}</span>
                         {msg.synthesisMeta?.note && !isStreamingMsg && (
@@ -1711,6 +2104,12 @@ export default function App() {
                       <MarkdownContent content={msg.content} />
 
                       {safeSources.length > 0 && <SourcesList sources={safeSources} />}
+
+                      {taskType === 'research' && safeSources.length === 0 && !isStreamingMsg && (
+                        <p className="mt-3 text-xs text-ink-subtle">
+                          Based on model knowledge — paste a source URL to ground against a webpage.
+                        </p>
+                      )}
 
                       {!isStreamingMsg && (
                         <>
@@ -1737,7 +2136,7 @@ export default function App() {
 
                           {isLastAssistant && !sending && (
                             <div className="mt-3 flex flex-wrap items-center gap-1.5 pt-1">
-                              {FOLLOW_UP_ACTIONS.map((action) => (
+                              {getContextualActions(taskType).map((action) => (
                                 <button
                                   key={action.label}
                                   type="button"
@@ -1758,7 +2157,7 @@ export default function App() {
                 {sending && !messages.some((m) => m.id < 0 && m.role === 'assistant') && (
                   <div className="pt-2 text-sm text-ink-muted nexora-enter" role="status" aria-live="polite">
                     <span className="font-medium text-ink">
-                      {streamStatus?.label || 'Preparing response'}
+                      {streamStatus?.taskLabel || streamStatus?.label || 'Preparing response'}
                     </span>
                     <span className="mx-2 text-ink-subtle" aria-hidden="true">·</span>
                     <span>{streamStatus?.reason || 'Generating answer…'}</span>
@@ -1773,6 +2172,8 @@ export default function App() {
         <Composer
           placeholder={currentMode.placeholder}
           mode={activeMode}
+          responseMode={responseMode}
+          onChangeResponseMode={handleChangeResponseMode}
           disabled={false}
           loading={sending}
           onSend={handleSend}
@@ -1808,31 +2209,7 @@ export default function App() {
         onSave={handleSavePreferences}
       />
 
-      <ProjectsModal
-        open={projectsOpen}
-        onClose={() => setProjectsOpen(false)}
-        projects={projects}
-        modes={modes}
-        activeProjectId={activeProjectId}
-        onSelectProject={setActiveProjectId}
-        onCreateProject={handleCreateProject}
-        onDeleteProject={handleDeleteProject}
-      />
-
-      {bookmarksOpen && (
-        <Suspense fallback={null}>
-          <BookmarksModal
-            open={bookmarksOpen}
-            onClose={() => setBookmarksOpen(false)}
-            bookmarks={chatWorkspace.bookmarks}
-            onRemove={handleRemoveBookmark}
-            onOpenConversation={(convId) => {
-              setActiveView('chat');
-              void handleSelectConversation(convId);
-            }}
-          />
-        </Suspense>
-      )}
+      <MobileNav activeArea={activeArea} onSelectArea={handleSelectArea} />
 
       <OfflineIndicator />
     </div>

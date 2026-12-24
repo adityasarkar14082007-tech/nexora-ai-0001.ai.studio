@@ -19,6 +19,7 @@ import {
   listProjectsForUser,
   updateConversationForUser,
   updateDisplayNameForUser,
+  updateProjectForUser,
   upsertPreferencesForUser,
 } from './src/db/repository.ts';
 import {
@@ -97,6 +98,7 @@ const chatSchema = z.object({
   prompt: z.string().trim().min(1).max(16000),
   attachment: attachmentSchema.optional().nullable(),
   geminiModel: z.string().max(120).optional().nullable(),
+  responseMode: z.enum(['auto', 'quick', 'detailed']).optional().default('auto'),
   responseLanguage: z.string().max(40).optional().nullable(),
 });
 
@@ -274,6 +276,38 @@ app.post('/api/projects', requireAuth, async (req: AuthRequest, res) => {
     res.status(201).json({ project });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to create project.';
+    res.status(500).json({ error: message });
+  }
+});
+
+app.patch('/api/projects/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const projectId = Number(req.params.id);
+    if (!Number.isInteger(projectId) || projectId <= 0) {
+      res.status(400).json({ error: 'Invalid workspace ID.' });
+      return;
+    }
+    const patchSchema = z.object({
+      name: z.string().trim().min(1).max(80).optional(),
+      description: z.string().trim().max(400).optional(),
+      mode: z
+        .enum(['general', 'assignment', 'project', 'research', 'coding', 'pdf'])
+        .optional(),
+    });
+    const parsed = patchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid workspace update.' });
+      return;
+    }
+    const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? '', req.user!.name ?? null);
+    const updated = await updateProjectForUser(user.id, projectId, parsed.data);
+    if (!updated) {
+      res.status(404).json({ error: 'Workspace not found.' });
+      return;
+    }
+    res.json({ project: updated });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to update workspace.';
     res.status(500).json({ error: message });
   }
 });
@@ -472,6 +506,7 @@ app.post('/api/chat', requireAuth, async (req: AuthRequest, res) => {
         history,
         attachment,
         geminiModel: data.geminiModel ?? prefs?.geminiModel,
+        responseMode: data.responseMode,
       }),
     ]);
 
@@ -504,6 +539,10 @@ app.post('/api/chat', requireAuth, async (req: AuthRequest, res) => {
         succeededCount: 1,
         totalCount: 1,
         note: geminiResult.routeReason,
+        taskType: geminiResult.taskType,
+        taskLabel: geminiResult.taskLabel,
+        responseMode: geminiResult.responseMode,
+        usedUrlContext: geminiResult.usedUrlContext,
       },
     });
 
@@ -633,6 +672,7 @@ app.post('/api/chat/stream', requireAuth, async (req: AuthRequest, res) => {
         history,
         attachment,
         geminiModel: data.geminiModel ?? prefs?.geminiModel,
+        responseMode: data.responseMode,
         signal: abortController.signal,
         onRoute: (route) => {
           sendEvent('route', {
@@ -640,6 +680,9 @@ app.post('/api/chat/stream', requireAuth, async (req: AuthRequest, res) => {
             label: route.label,
             reason: route.reason,
             useUrlContext: route.useUrlContext,
+            taskType: route.taskType,
+            taskLabel: route.taskLabel,
+            responseMode: route.responseMode,
           });
         },
         onDelta: (text) => {
@@ -678,6 +721,10 @@ app.post('/api/chat/stream', requireAuth, async (req: AuthRequest, res) => {
         succeededCount: 1,
         totalCount: 1,
         note: geminiResult.routeReason,
+        taskType: geminiResult.taskType,
+        taskLabel: geminiResult.taskLabel,
+        responseMode: geminiResult.responseMode,
+        usedUrlContext: geminiResult.usedUrlContext,
       },
     });
 
@@ -691,6 +738,9 @@ app.post('/api/chat/stream', requireAuth, async (req: AuthRequest, res) => {
       },
       routeLabel: geminiResult.routeLabel,
       routeReason: geminiResult.routeReason,
+      taskType: geminiResult.taskType,
+      taskLabel: geminiResult.taskLabel,
+      responseMode: geminiResult.responseMode,
       latencyMs: geminiResult.latencyMs,
     });
     res.end();

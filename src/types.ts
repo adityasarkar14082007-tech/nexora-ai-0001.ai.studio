@@ -42,11 +42,29 @@ export interface ModelsCatalog {
   };
 }
 
+export type ResponseMode = 'auto' | 'quick' | 'detailed';
+
+export type TaskType =
+  | 'general'
+  | 'explanation'
+  | 'study'
+  | 'research'
+  | 'document'
+  | 'writing'
+  | 'comparison'
+  | 'planning'
+  | 'coding'
+  | 'brainstorming';
+
 export interface AnswerMeta {
   managerProvider?: string;
   managerModel?: string;
   sources?: string[];
   note?: string;
+  taskType?: TaskType;
+  taskLabel?: string;
+  responseMode?: ResponseMode;
+  usedUrlContext?: boolean;
 }
 
 export interface ChatMessage {

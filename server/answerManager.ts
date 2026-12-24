@@ -1,12 +1,18 @@
 import { formatForHandwrittenNotes } from './formatNotes.ts';
 import { queryGemini } from './providers/gemini.ts';
-import { getFallbackModels, selectGeminiRoute } from './providers/geminiRouter.ts';
+import {
+  getFallbackModels,
+  getResponseModeInstruction,
+  getTaskInstruction,
+  selectGeminiRoute,
+} from './providers/geminiRouter.ts';
 import {
   extractUrls,
   type AssistantModeId,
   type AttachmentPayload,
   type ConversationTurn,
   type GeminiRunResult,
+  type ResponseMode,
   type RouteDecision,
 } from './providers/types.ts';
 
@@ -21,6 +27,7 @@ export interface RunGeminiOptions {
   history: ConversationTurn[];
   attachment?: AttachmentPayload | null;
   geminiModel?: string | null;
+  responseMode?: ResponseMode | null;
   onRoute?: (route: RouteDecision) => void;
   onDelta?: (textDelta: string) => void;
   onResetStream?: () => void;
@@ -41,7 +48,10 @@ export async function runGeminiAssistant(
     mode: options.mode,
     attachment: options.attachment,
     requestedModel: options.geminiModel,
+    responseMode: options.responseMode,
   });
+
+  const adaptiveSystemInstruction = `${options.systemInstruction}${getTaskInstruction(route.taskType)}${getResponseModeInstruction(route.responseMode)}`;
 
   options.onRoute?.(route);
 
@@ -93,7 +103,7 @@ export async function runGeminiAssistant(
     try {
       const response = await queryGemini({
         prompt: options.prompt,
-        systemInstruction: options.systemInstruction,
+        systemInstruction: adaptiveSystemInstruction,
         history: options.history,
         attachment: options.attachment,
         modelId: attempt.modelId,
@@ -127,6 +137,9 @@ export async function runGeminiAssistant(
           modelId: attempt.modelId,
           routeLabel: actualLabel,
           routeReason: finalReason,
+          taskType: route.taskType,
+          taskLabel: route.taskLabel,
+          responseMode: route.responseMode,
           status: 'ok',
           sources,
           latencyMs: response.latencyMs,
@@ -166,6 +179,9 @@ export async function runGeminiAssistant(
           useUrlContext: nextAttempt.useUrlContext,
           reason: `Switching automatically to ${getModelDisplayName(nextAttempt.modelId)}`,
           label: getModelDisplayName(nextAttempt.modelId),
+          taskType: route.taskType,
+          taskLabel: route.taskLabel,
+          responseMode: route.responseMode,
         });
       }
     } finally {
@@ -190,6 +206,9 @@ export async function runGeminiAssistant(
     modelId: lastResponse?.modelId ?? route.modelId,
     routeLabel: getModelDisplayName(lastResponse?.modelId ?? route.modelId),
     routeReason: route.reason,
+    taskType: route.taskType,
+    taskLabel: route.taskLabel,
+    responseMode: route.responseMode,
     status: finalStatus,
     sources: [],
     latencyMs: lastResponse?.latencyMs ?? 0,

@@ -43,6 +43,8 @@ import {
 interface ToolHubProps {
   tools: ToolDefinition[];
   loadingTools: boolean;
+  initialToolId?: ToolId | null;
+  onBackToToolbox?: () => void;
   onQuotaUpdate?: (note: string) => void;
 }
 
@@ -61,10 +63,22 @@ function buildInitialInputs(tool: ToolDefinition): Record<string, string> {
   return initial;
 }
 
-export function ToolHub({ tools, loadingTools, onQuotaUpdate }: ToolHubProps) {
+export function ToolHub({
+  tools,
+  loadingTools,
+  initialToolId = null,
+  onBackToToolbox,
+  onQuotaUpdate,
+}: ToolHubProps) {
   const [category, setCategory] = useState<'All' | 'Writing' | 'Study' | 'Career'>('All');
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeToolId, setActiveToolId] = useState<ToolId | null>(null);
+  const [activeToolId, setActiveToolId] = useState<ToolId | null>(initialToolId);
+
+  useEffect(() => {
+    if (initialToolId) {
+      setActiveToolId(initialToolId);
+    }
+  }, [initialToolId]);
   const [inputsByTool, setInputsByTool] = useState<Record<string, Record<string, string>>>({});
   const [outputsByTool, setOutputsByTool] = useState<
     Record<string, { content: string; modelLabel?: string; error?: string }>
@@ -374,12 +388,16 @@ export function ToolHub({ tools, loadingTools, onQuotaUpdate }: ToolHubProps) {
                   window.speechSynthesis.cancel();
                   setSpeaking(false);
                 }
-                setActiveToolId(null);
+                if (onBackToToolbox) {
+                  onBackToToolbox();
+                } else {
+                  setActiveToolId(null);
+                }
               }}
               className="mb-2 inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted hover:text-ink transition-colors"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              <span>All tools</span>
+              <span>{onBackToToolbox ? 'Toolbox' : 'All tools'}</span>
             </button>
             <h1 className="text-xl font-semibold tracking-tight text-ink sm:text-2xl">
               {activeTool.name}

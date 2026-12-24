@@ -155,6 +155,35 @@ export async function createProjectForUser(
   }
 }
 
+export async function updateProjectForUser(
+  userId: number,
+  projectId: number,
+  input: { name?: string; description?: string; mode?: string },
+) {
+  try {
+    const [existing] = await db
+      .select()
+      .from(projects)
+      .where(and(eq(projects.id, projectId), eq(projects.userId, userId)))
+      .limit(1);
+    if (!existing) return null;
+
+    const [row] = await db
+      .update(projects)
+      .set({
+        name: input.name ?? existing.name,
+        description: input.description ?? existing.description,
+        mode: input.mode ?? existing.mode,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(projects.id, projectId), eq(projects.userId, userId)))
+      .returning();
+    return row ?? null;
+  } catch (error) {
+    sanitizeDbError('updateProjectForUser', error);
+  }
+}
+
 export async function deleteProjectForUser(userId: number, projectId: number) {
   try {
     const [deleted] = await db
